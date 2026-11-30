@@ -105,7 +105,12 @@ services:
     environment:
       CONTAINERS: 1
       EVENTS: 1
+      IMAGES: 1
+      NETWORKS: 1
+      VOLUMES: 1
       POST: 1
+      DELETE: 1
+      EXEC: 1
 
   gluetun-companion:
     image: ghcr.io/aerya/gluetun-companion:latest
@@ -117,11 +122,13 @@ services:
       - /chemin/vers/data:/data
       - /chemin/vers/stack/gluetun:/compose:rw
       - /chemin/vers/stacks:/stacks:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - TZ=Europe/Paris
       - SECRET_KEY=remplacer-par-une-chaine-aleatoire
       - GLUETUN_HOST=host.docker.internal
-      # Optionnel : définissez cette adresse sur host.docker.internal si GLUETUN_HOST est un nom de service Docker.
+      # Adresse de l’hôte Docker qui expose les ports des sidecars temporaires.
       - SIDECAR_HOST=host.docker.internal
       - GLUETUN_PROXY_PORT=8887
       - GLUETUN_CONTAINER=gluetun
@@ -134,7 +141,9 @@ services:
 
 `EVENTS=1` est nécessaire pour détecter immédiatement les redémarrages de Gluetun. Le dossier monté sur `/compose` doit contenir le fichier Compose de la stack Gluetun. Pour recréer aussi les services d’autres projets Compose partageant son réseau, montez la racine de leurs stacks sur `/stacks` et définissez `COMPOSE_STACKS_DIR=/stacks`. Le sous-dossier doit porter le nom du projet Compose (`/stacks/plex` pour le projet `plex`). Companion attend également la fin effective d’une suppression Docker avant de retenter une recréation interrompue.
 
-**`EXEC` (optionnel).** Avec `EXEC: 1`, Companion lit deux fichiers dans Gluetun par `docker exec` : son catalogue de serveurs, pour nommer exactement le serveur actif, et `/gluetun/wireguard/wg0.conf`, pour savoir si une bascule gérée est possible. Sans `EXEC`, tout fonctionne aussi : le serveur actif est déduit des filtres ou du dernier serveur observé et signalé « non vérifié », et la présence de `wg0.conf` est indiquée comme non vérifiée. Companion détecte le refus sans créer d’exec, n’en crée donc aucun tant qu’il dure, et revérifie toutes les 5 minutes : ajouter `EXEC: 1` plus tard suffit, sans redémarrer Companion. `EXEC: 1` permet en revanche à tous les clients de ce proxy de lancer des commandes dans n’importe quel conteneur ; c’est acceptable si Companion en est le seul client.
+**Lecture du trafic VPN (`EXEC: 1`).** L’exemple ci-dessus réserve le proxy Docker à Companion et active `EXEC: 1` pour lire les compteurs réseau dans Gluetun. Le trafic réel apparaît dans Dashboard et **Trafic**, sans Grafana, lorsque la collecte est activée. Cette permission sert aussi à lire le catalogue pour identifier exactement le serveur actif et à vérifier `/gluetun/wireguard/wg0.conf`. Sans accès exec autorisé (sur ce proxy ou via `TRAFFIC_DOCKER_HOST`), le monitoring affiche « Mesure indisponible » ; les benchmarks restent utilisables, et certaines informations de connexion sont signalées « non vérifiées ».
+
+Pour une installation existante, ajoutez `EXEC: 1` dans `environment` du service `socket-proxy`, appliquez le projet pour recréer ce proxy, puis enregistrez **Paramètres → Trafic VPN** afin de relancer immédiatement la vérification. Aucun redémarrage de Gluetun n’est nécessaire pour cette modification. Gardez le proxy privé et réservé à Companion : cette permission autorise ses clients à exécuter des commandes dans les conteneurs. Si le proxy est partagé, utilisez un proxy dédié pour `TRAFFIC_DOCKER_HOST`, comme expliqué dans la section « Trafic VPN réel ».
 
 Lorsque `GLUETUN_HOST` est un nom de service Docker, il convient aux requêtes proxy de Companion, mais pas aux sidecars temporaires de benchmark dont le port HTTP est publié sur l’hôte Docker. Définissez `SIDECAR_HOST=host.docker.internal` (en conservant le mapping `host-gateway`) pour interroger ces sidecars. S’il est absent, il reprend `GLUETUN_HOST` afin de conserver la compatibilité.
 
