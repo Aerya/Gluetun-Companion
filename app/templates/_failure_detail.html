@@ -1,0 +1,6 @@
+<details class="diagnostic-detail">
+  <summary class="text-danger">{{ t.diagnostic_details }}</summary>
+  <pre class="small mt-2 mb-2" style="white-space:pre-wrap;overflow-wrap:anywhere" tabindex="0">{{ r.error_msg or t.cmn_unknown_error }}</pre>
+  <button type="button" class="btn btn-sm btn-outline-secondary diagnostic-copy">{{ t.diagnostic_copy }}</button>
+  <span class="small diagnostic-copy-status" role="status"></span>
+</details>

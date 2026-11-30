@@ -14,6 +14,16 @@
     <div><strong>{{ t.start_simple_title }}</strong><br>{{ t.start_simple_body }}</div>
   </div>
 
+  <form method="post" action="{{ url_for('main.getting_started_import_active_profile') }}" class="mb-3">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-primary">{{ t.start_import_active }}</button>
+    <p class="small text-muted mt-2">{{ t.start_import_active_hint }}</p>
+    <a href="{{ url_for('main.settings') }}#wireguard">{{ t.start_create_profile_manual }}</a>
+  </form>
+  {% include '_setup_checklist.html' %}
+
+  <details {% if setup.first_success %}open{% endif %}>
+    <summary class="mb-3">{{ t.setup_advanced }}</summary>
   <section class="card p-4 mb-3">
     <div class="d-flex gap-3 align-items-start">
       <span class="badge rounded-pill bg-primary fs-6">1</span>
@@ -121,6 +131,7 @@ docker exec gluetun wget -S -O- http://127.0.0.1:8000/v1/portforward</code></pre
     </div>
   </section>
 
+  </details>
   <p class="text-muted small text-center">{{ t.start_reopen_hint }}</p>
 </div>
 {% endblock %}

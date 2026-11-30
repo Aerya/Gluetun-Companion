@@ -2706,6 +2706,124 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 }
 
 
+
+# Setup and sidecar diagnostics
+TRANSLATIONS['fr'].update({'setup_profile_hint': 'Choisissez le profil à tester. Pour WireGuard, renseignez une identité sidecar dédiée dans les profils VPN, ou autorisez explicitement la réutilisation. Le test ne modifie pas l’affectation du serveur.',
+ 'setup_profile_required': 'Choisissez un profil VPN actif avec une identité sidecar dédiée ou une réutilisation explicitement autorisée.',
+ 'start_intro': 'Vérifiez la configuration minimale et réussissez un premier test. Chaque modification nécessite une action explicite.',
+ 'sidecar_invalid_host': 'Adresse sidecar invalide : indiquez un nom d’hôte ou une IP, sans protocole, '
+                         'port ni identifiants.',
+ 'sidecar_unreachable': 'API sidecar inaccessible : {url}. Vérifiez SIDECAR_HOST (IP du NAS ou adresse '
+                        'de l’hôte Docker), le port publié et l’accès réseau depuis Companion. '
+                        'GLUETUN_HOST peut désigner un autre conteneur.',
+ 'sidecar_http_error': 'API sidecar {url} : réponse HTTP {status}. Vérifiez le port et que l’adresse '
+                       'correspond au sidecar temporaire de Companion.',
+ 'sidecar_invalid_response': 'API sidecar {url} : réponse JSON invalide. Vérifiez SIDECAR_HOST et le '
+                             'port ; ce service ne semble pas être le sidecar attendu.',
+ 'sidecar_vpn_not_ready': 'API sidecar joignable sur {url}, mais le VPN n’est pas prêt. Vérifiez le '
+                          'profil VPN, la seconde identité WireGuard et les logs du Gluetun temporaire.',
+ 'progress_sidecar_settle': 'Attente de fermeture des sessions VPN après nettoyage : {seconds} s (arrêt '
+                            'possible).',
+ 'setup_title': 'Vérifier la configuration minimale',
+ 'setup_detection': '1. Conteneur Gluetun détecté',
+ 'setup_profile': '2. Profil VPN importé ou créé',
+ 'setup_address': '3. Adresse des sidecars',
+ 'setup_success': '4. Premier test sidecar réussi',
+ 'setup_ok': 'Validé',
+ 'setup_pending': 'À vérifier',
+ 'setup_host_help': 'Les conteneurs Gluetun de test et sidecar sont créés puis supprimés '
+                    'automatiquement par Companion. Aucun service sidecar à ajouter au Compose. Leur '
+                    'API est publiée sur l’hôte Docker : indiquez son IP LAN (celle du NAS sur '
+                    'Synology), ou host.docker.internal si son mapping est configuré. Cette adresse '
+                    'peut être différente de GLUETUN_HOST.',
+ 'setup_host_fallback': 'Adresse héritée de GLUETUN_HOST : vérifiez qu’elle désigne bien l’hôte Docker, '
+                        'et non le conteneur Gluetun. L’adresse sera réellement vérifiée lors du test.',
+ 'setup_host_saved': 'Adresse sidecar enregistrée. Lancez un test pour vérifier la connexion.',
+ 'setup_save': 'Enregistrer l’adresse',
+ 'setup_test': 'Tester un seul serveur en sidecar',
+ 'setup_test_help': 'Choisissez un serveur, puis consultez le résultat dans Historique. Un test réussi '
+                    'valide le parcours. Les réglages avancés restent accessibles ci-dessous.',
+ 'setup_no_servers': 'Ajoutez ou importez d’abord un serveur depuis la page Serveurs.',
+ 'setup_advanced': 'Réglages avancés',
+ 'setup_open': 'Ouvrir le guide de configuration',
+ 'setup_images': 'Images réellement exécutées',
+ 'setup_images_help': 'latest est un tag, pas une preuve de mise à jour. Les identifiants ci-dessous '
+                      'proviennent des images des conteneurs présents. Le sidecar est visible seulement '
+                      'pendant un test. Une révision absente indique une image sans cette métadonnée.',
+ 'setup_image_absent': 'Conteneur absent ou inspection indisponible',
+ 'setup_revision': 'Révision',
+ 'setup_version': 'Version',
+ 'setup_traffic': 'Le trafic VPN réel est visible dans Dashboard et Trafic. Grafana est facultatif. Les '
+                  'débits et volumes sont distincts des résultats des benchmarks.',
+ 'setup_exec': 'Si la mesure indique un refus Docker : ajoutez EXEC: 1 à environment du socket-proxy '
+               'dédié à Companion, appliquez le projet pour recréer ce proxy, puis enregistrez '
+               'Paramètres → Trafic VPN. Cette permission autorise des commandes dans les conteneurs '
+               'via ce proxy ; conservez-le privé. Pour un proxy partagé, utilisez TRAFFIC_DOCKER_HOST '
+               'avec un proxy dédié (README).',
+ 'diagnostic_details': 'Échec — voir le détail',
+ 'diagnostic_copy': 'Copier le diagnostic',
+ 'diagnostic_copied': 'Copié',
+ 'diagnostic_select': 'Copie indisponible : sélectionnez le texte ci-dessous.',
+ 'settle_label': 'Fermeture des sessions VPN :'})
+
+TRANSLATIONS['en'].update({'setup_profile_hint': 'Choose the profile to test. For WireGuard, configure a dedicated sidecar identity in VPN profiles or explicitly allow reuse. Testing does not change the server’s assigned profile.',
+ 'setup_profile_required': 'Choose an enabled VPN profile with a dedicated sidecar identity or explicitly permitted reuse.',
+ 'start_intro': 'Check the minimum configuration and complete one successful test. Every change requires an explicit action.',
+ 'sidecar_invalid_host': 'Invalid sidecar address: enter a hostname or IP without scheme, port or '
+                         'credentials.',
+ 'sidecar_unreachable': 'Sidecar API unreachable: {url}. Check SIDECAR_HOST (NAS IP or Docker host '
+                        'address), the published port and connectivity from Companion. GLUETUN_HOST may '
+                        'point to a different container.',
+ 'sidecar_http_error': 'Sidecar API {url}: HTTP {status}. Check the port and that the address points to '
+                       'Companion’s temporary sidecar.',
+ 'sidecar_invalid_response': 'Sidecar API {url}: invalid JSON response. Check SIDECAR_HOST and the '
+                             'port; this does not appear to be the expected sidecar service.',
+ 'sidecar_vpn_not_ready': 'Sidecar API reachable at {url}, but VPN not ready. Check the VPN profile, '
+                          'separate WireGuard identity and temporary Gluetun logs.',
+ 'progress_sidecar_settle': 'Waiting for VPN sessions to close after cleanup: {seconds} s (can be '
+                            'stopped).',
+ 'setup_title': 'Check the minimum configuration',
+ 'setup_detection': '1. Gluetun container detected',
+ 'setup_profile': '2. VPN profile imported or created',
+ 'setup_address': '3. Sidecar address',
+ 'setup_success': '4. First successful sidecar test',
+ 'setup_ok': 'Passed',
+ 'setup_pending': 'Check needed',
+ 'setup_host_help': 'Companion automatically creates and removes the temporary test Gluetun and speed '
+                    'sidecar containers. No sidecar service is needed in Compose. Their API is '
+                    'published on the Docker host: use its LAN IP (your NAS IP on Synology), or '
+                    'host.docker.internal if its mapping is configured. This address may differ from '
+                    'GLUETUN_HOST.',
+ 'setup_host_fallback': 'Address inherited from GLUETUN_HOST: check that it points to the Docker host '
+                        'rather than the Gluetun container. Connectivity is verified during the test.',
+ 'setup_host_saved': 'Sidecar address saved. Run a test to verify connectivity.',
+ 'setup_save': 'Save address',
+ 'setup_test': 'Test one server using a sidecar',
+ 'setup_test_help': 'Choose a server, then check the result in History. A successful test completes '
+                    'setup. Advanced settings remain available below.',
+ 'setup_no_servers': 'Add or import a server on the Servers page first.',
+ 'setup_advanced': 'Advanced settings',
+ 'setup_open': 'Open setup guide',
+ 'setup_images': 'Images actually running',
+ 'setup_images_help': 'latest is a tag, not proof of an update. These identifiers come from the images '
+                      'of existing containers. The sidecar is visible only during a test. A missing '
+                      'revision means that the image has no revision metadata.',
+ 'setup_image_absent': 'Container absent or inspection unavailable',
+ 'setup_revision': 'Revision',
+ 'setup_version': 'Version',
+ 'setup_traffic': 'Real VPN traffic is available on Dashboard and Traffic. Grafana is optional. Rates '
+                  'and volumes are separate from benchmark results.',
+ 'setup_exec': 'If Docker refuses measurement: add EXEC: 1 under environment of the socket-proxy '
+               'dedicated to Companion, apply the project to recreate that proxy, then save Settings → '
+               'VPN traffic. This permission allows commands in containers through that proxy; keep it '
+               'private. For a shared proxy, use TRAFFIC_DOCKER_HOST with a dedicated proxy (README).',
+ 'diagnostic_details': 'Failure — view details',
+ 'diagnostic_copy': 'Copy diagnostic',
+ 'diagnostic_copied': 'Copied',
+ 'diagnostic_select': 'Copy unavailable: select the text below.',
+ 'settle_label': 'Closing VPN sessions:'})
+
+
 def get_translations(lang: str) -> dict[str, str]:
     return TRANSLATIONS.get(lang, TRANSLATIONS[DEFAULT_LANG])
 

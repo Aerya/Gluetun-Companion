@@ -5,6 +5,11 @@
 {% block content %}
 <h5 class="mb-3"><i class="bi bi-gear"></i> {{ t.set_title }}</h5>
 
+{% if not setup.first_success %}
+<div class="alert alert-info">{{ t.setup_test_help }} <a href="{{ url_for('main.getting_started') }}">{{ t.setup_open }}</a></div>
+{% endif %}
+<details id="advanced-settings" {% if setup.first_success %}open{% endif %}>
+<summary class="mb-3">{{ t.setup_advanced }}</summary>
 <style>
   .settings-board {
     display: block;
@@ -3120,6 +3125,11 @@ gotify://hostname/token">{{ cfg.apprise_urls }}</textarea>
 </div>
 
 <script>
+function revealSettingsAnchor() {
+  if (location.hash) document.getElementById('advanced-settings').open = true;
+}
+revealSettingsAnchor();
+window.addEventListener('hashchange', revealSettingsAnchor);
 function arrangeSettingsTabs() {
   const source = document.getElementById('settings-source');
   if (!source) return;
@@ -3358,6 +3368,7 @@ if (document.readyState === 'loading') {
     </p>
 </div>
 
+</details>
 {% endblock %}
 
 {% block scripts %}

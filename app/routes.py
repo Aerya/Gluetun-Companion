@@ -375,10 +375,16 @@ def _benchmark_progress() -> dict:
         elapsed = max(0, int(time.time() - float(started))) if started else 0
     except (TypeError, ValueError):
         elapsed = 0
+    try:
+        settle_until = float(get_setting('benchmark_settle_until', '0') or '0')
+        settle_remaining = max(0, int(settle_until - time.time())) if running else 0
+    except ValueError:
+        settle_remaining = 0
     current = get_setting('benchmark_current_server', '')
     in_progress = 1 if (running and current) else 0
     done_clamped = min(done, total) if total else done
     return {
+        'settle_remaining': settle_remaining,
         'running':       running,
         'mode':          get_setting('benchmark_mode', ''),
         'current':       current,
@@ -520,11 +526,84 @@ def set_lang(code):
     return redirect(request.referrer or url_for('main.dashboard'))
 
 
+@cache.cached(timeout=30, key_prefix='runtime_images')
+def _runtime_images():
+    from .diagnostics import runtime_images
+    return runtime_images()
+
+
+def _setup_context():
+    from .gluetun import get_sidecar_host
+    from .diagnostics import valid_sidecar_host
+    container = current_app.config['GLUETUN_CONTAINER']
+    try:
+        # Only a boolean reaches the template; credentials are never returned.
+        detected = bool(get_container_env(container))
+    except Exception:
+        detected = False
+    with get_db() as db:
+        first_success = get_setting('setup_sidecar_succeeded', '0') == '1' or bool(db.execute(
+            "SELECT 1 FROM speed_tests WHERE success=1 AND test_method='sidecar' LIMIT 1"
+        ).fetchone())
+        servers = db.execute(
+            'SELECT id, name FROM servers WHERE enabled=1 ORDER BY name'
+        ).fetchall()
+    profiles = get_vpn_profiles()
+    enabled_profiles = [{'id': p['id'], 'name': p['name']} for p in profiles if p.get('enabled')]
+    host = get_sidecar_host(current_app.config)
+    return dict(detected=detected, container=container,
+                profiles=bool(enabled_profiles), vpn_profiles=enabled_profiles, first_success=first_success,
+                servers=servers, host=host, host_valid=valid_sidecar_host(host),
+                host_explicit=bool(get_setting('sidecar_host', '') or
+                                   current_app.config.get('SIDECAR_HOST_EXPLICIT', False)),
+                images=_runtime_images())
+
+
+@bp.route('/getting-started/sidecar-host', methods=['POST'])
+@login_required
+def getting_started_sidecar_host():
+    from .diagnostics import valid_sidecar_host
+    host = request.form.get('sidecar_host', '').strip()
+    if not valid_sidecar_host(host):
+        flash_t('sidecar_invalid_host', 'danger')
+    else:
+        set_setting('sidecar_host', host)
+        flash_t('setup_host_saved', 'success')
+    return redirect(url_for('main.getting_started'))
+
+
+@bp.route('/getting-started/test', methods=['POST'])
+@login_required
+def getting_started_test():
+    if get_setting('benchmark_running', '0') == '1':
+        flash_t('flash_benchmark_running', 'warning')
+        return redirect(url_for('main.getting_started'))
+    server_id = request.form.get('server_id', type=int)
+    with get_db() as db:
+        row = db.execute('SELECT name, filter_type FROM servers WHERE id=? AND enabled=1',
+                         (server_id,)).fetchone()
+    profile_id = request.form.get('profile_id', type=int)
+    profile = get_vpn_profile(profile_id) if profile_id is not None else None
+    profile_ready = profile and profile.get('enabled') and (
+        profile.get('vpn_type') == 'openvpn' or profile.get('sidecar_private_key') or
+        profile.get('sidecar_reuse_profile')
+    )
+    if not row:
+        flash_t('flash_server_not_found', 'danger')
+    elif not profile_ready:
+        flash_t('setup_profile_required', 'warning')
+    else:
+        trigger_single_server(current_app._get_current_object(), row['name'], row['filter_type'],
+                              isolated=True, profile_id=profile_id)
+        flash_t('flash_test_started', 'info', name=row['name'])
+    return redirect(url_for('main.getting_started'))
+
+
 @bp.route('/getting-started')
 @login_required
 def getting_started():
     """A plain-language setup path, also used immediately after account creation."""
-    return render_template('getting_started.html')
+    return render_template('getting_started.html', setup=_setup_context())
 
 
 @bp.route('/getting-started/import-active-profile', methods=['POST'])
@@ -2777,6 +2856,7 @@ def settings():
     return render_template(
         'settings.html',
         cfg=cfg,
+        setup=_setup_context(),
         traffic_status=_settings_traffic_status(),
         bench_est=bench_est_settings,
         benchmark_estimated_count=benchmark_estimated_count_settings,
@@ -4260,6 +4340,7 @@ def api_status():
         'benchmark_estimate_total_max_s': live_est['total_max_s'],
         'benchmark_next_server':   progress['next'],
         'benchmark_log_lines':     progress['log_lines'],
+        'benchmark_settle_remaining': progress['settle_remaining'],
         'server_count':            history_counts['enabled'],
         'tested_servers':          history_counts['tested'],
         'untested_servers':        history_counts['untested'],
