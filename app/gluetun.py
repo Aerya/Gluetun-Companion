@@ -2150,44 +2150,60 @@ def stream_sidecar_logs() -> None:
     threading.Thread(target=_run, daemon=True, name='sidecar-logs').start()
 
 
+class SidecarReadinessError(RuntimeError):
+    """A safe, actionable failure (no response bodies, tokens or Docker env)."""
+
+
 def wait_for_sidecar(
     host: str,
     port: int,
     timeout: int = 90,
     token: str = '',
 ) -> tuple[bool, float]:
-    """
-    Poll the sidecar /health endpoint until VPN is up or timeout expires.
-    Returns (success, elapsed_seconds).
-    """
-    url     = f'http://{host}:{port}/health'
+    """Wait for readiness; distinguish transport, HTTP and VPN failures."""
+    from .i18n import get_t
+    from .diagnostics import valid_sidecar_host
+    if not valid_sidecar_host(host):
+        raise SidecarReadinessError(get_t()['sidecar_invalid_host'])
+    url = f'http://{host}:{port}/health'
     headers = {'X-Sidecar-Token': token} if token else {}
-    start   = time.time()
-    # Give sidecar a moment to boot
-    time.sleep(5)
+    start = time.monotonic()
     deadline = start + timeout
-    last_error = ''
-    while time.time() < deadline:
+    failure = 'sidecar_unreachable'
+    status = ''
+    # Bound individual calls by the remaining readiness budget.
+    while time.monotonic() < deadline:
         try:
-            resp = requests.get(url, headers=headers, timeout=5)
-            if resp.status_code == 200 and resp.json().get('vpn'):
-                return True, round(time.time() - start, 1)
-        except Exception as exc:
-            last_error = f'{type(exc).__name__}: {exc}'
-        time.sleep(3)
-    if last_error:
-        logger.warning('Sidecar health endpoint %s stayed unreachable: %s', url, last_error)
-    else:
-        logger.warning('Sidecar health endpoint %s did not report VPN ready before timeout', url)
-    return False, round(time.time() - start, 1)
+            resp = requests.get(url, headers=headers, allow_redirects=False,
+                                timeout=min(5, max(.1, deadline - time.monotonic())))
+            if resp.status_code != 200:
+                failure, status = 'sidecar_http_error', str(resp.status_code)
+            else:
+                try:
+                    data = resp.json()
+                except ValueError:
+                    data = None
+                if not isinstance(data, dict):
+                    failure = 'sidecar_invalid_response'
+                elif data.get('vpn'):
+                    return True, round(time.monotonic() - start, 1)
+                else:
+                    failure = 'sidecar_vpn_not_ready'
+        except requests.RequestException:
+            failure = 'sidecar_unreachable'
+        time.sleep(min(3, max(0, deadline - time.monotonic())))
+    message = get_t()[failure].format(url=url, status=status)
+    logger.warning('%s', message)
+    raise SidecarReadinessError(message)
 
 
 def get_sidecar_host(config: dict) -> str:
-    """Return the address used to poll temporary sidecar HTTP endpoints.
-
-    A sidecar is published on the Docker host, whereas GLUETUN_HOST can point
-    directly at the Gluetun container for proxy traffic.
-    """
+    """Use the explicit UI address, environment override, then legacy host."""
+    from flask import has_app_context
+    if has_app_context():
+        saved = get_setting('sidecar_host', '').strip()
+        if saved:
+            return saved
     return str(config.get('SIDECAR_HOST') or config['GLUETUN_HOST'])
 
 

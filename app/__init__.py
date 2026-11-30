@@ -96,6 +96,7 @@ def create_app():
     # Test sidecars publish their HTTP API on the Docker host, which can be a
     # different address from the Gluetun HTTP proxy on a shared Docker network.
     # Keep the established single-host setup as the default.
+    app.config['SIDECAR_HOST_EXPLICIT'] = bool(os.environ.get('SIDECAR_HOST', '').strip())
     app.config['SIDECAR_HOST']     = os.environ.get('SIDECAR_HOST', '').strip() or app.config['GLUETUN_HOST']
     app.config['GLUETUN_PROXY_PORT'] = int(os.environ.get('GLUETUN_PROXY_PORT', '8887'))
     app.config['GLUETUN_CONTAINER'] = os.environ.get('GLUETUN_CONTAINER', 'gluetun-airvpn')
@@ -129,6 +130,7 @@ def create_app():
     set_setting('benchmark_running', '0')
     set_setting('benchmark_current_server', '')
     set_setting('benchmark_next_server', '')
+    set_setting('benchmark_settle_until', '')
     set_setting('benchmark_log_lines', '[]')
     set_setting('benchmark_started_at', '')
     set_setting('benchmark_mode', '')

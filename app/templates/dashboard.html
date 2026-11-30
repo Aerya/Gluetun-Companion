@@ -896,7 +896,7 @@
             {% if r.success %}
               <span class="badge bg-success">OK</span>
             {% else %}
-              <span class="badge bg-danger" data-bs-toggle="tooltip" title="{{ r.error_msg }}">{{ t.cmn_failure }}</span>
+              {% include '_failure_detail.html' %}
             {% endif %}
           </td>
           <td><small class="text-muted">{{ r.tested_at | localtime | truncate(16, True, '') }}</small></td>

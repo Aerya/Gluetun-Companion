@@ -69,6 +69,7 @@ def _clear_benchmark_running() -> None:
     from .database import set_setting
     set_setting('benchmark_running', '0')
     set_setting('benchmark_stop_requested', '0')
+    set_setting('benchmark_settle_until', '')
 
 
 def _progress_log(key: str, **params) -> None:
@@ -617,7 +618,22 @@ def _test_one_server_sidecar(
                 '  %s: waiting %ds after sidecar cleanup so provider sessions can close',
                 server_name, settle,
             )
-            time.sleep(settle)
+            _wait_for_sidecar_sessions(settle)
+
+
+def _wait_for_sidecar_sessions(seconds: int) -> None:
+    """Expose the cooldown and wake promptly on stop or manual switch."""
+    from .database import set_setting
+    set_setting('benchmark_settle_until', str(time.time() + seconds))
+    _progress_log('progress_sidecar_settle', seconds=seconds)
+    deadline = time.monotonic() + seconds
+    try:
+        while time.monotonic() < deadline:
+            if _stop_event.is_set() or manual_switch_pending():
+                break
+            _stop_event.wait(min(1, max(0, deadline - time.monotonic())))
+    finally:
+        set_setting('benchmark_settle_until', '')
 
 
 def _test_direct_proxy(
@@ -868,7 +884,7 @@ def _test_server_sidecar_with_retry(
                     logger.info('  %s: stop requested during sidecar retry delay', server_name)
                     return None
 
-    _record_test(server_name, success=False, error=last_err)
+    _record_test(server_name, success=False, error=last_err, method='sidecar')
     return None
 
 
@@ -2407,14 +2423,14 @@ def _do_benchmark(
 # Single-server on-demand test (launched from UI "Tester maintenant")
 # ---------------------------------------------------------------------------
 
-def test_single_server(app, server_name: str, filter_type: str):
+def test_single_server(app, server_name: str, filter_type: str, *, isolated: bool = False, profile_id: int | None = None):
     with _automatic_slot() as allowed:
         if not allowed:
             return
-        _do_single_server(app, server_name, filter_type)
+        _do_single_server(app, server_name, filter_type, isolated=isolated, profile_id=profile_id)
 
 
-def _do_single_server(app, server_name: str, filter_type: str):
+def _do_single_server(app, server_name: str, filter_type: str, *, isolated: bool = False, profile_id: int | None = None):
     from .database import get_db, get_setting, set_setting, get_vpn_profile as _get_prof_ss
     from .crypto import decrypt as _dec_ss, is_encrypted as _is_enc_ss
     from .wg_providers import WG_PROVIDERS as _WGP_SS
@@ -2452,19 +2468,19 @@ def _do_single_server(app, server_name: str, filter_type: str):
         auto_exclude   = int(get_setting('auto_exclude_failures', '5'))
         warmup         = 2.0 if get_setting('speedtest_warmup', '1') == '1' else 0.0
         dl_streams     = int(get_setting('speedtest_streams', '4'))
-        sidecar_mode           = get_setting('sidecar_mode', '1') == '1'
+        sidecar_mode           = isolated or get_setting('sidecar_mode', '1') == '1'
         sidecar_image          = get_setting('sidecar_image', 'ghcr.io/aerya/gluetun-companion-sidecar:latest')
         sidecar_port           = int(get_setting('sidecar_port', '8766'))
         sidecar_method         = get_setting('sidecar_speedtest_method', 'dual')
         sidecar_iperf_fallback = get_setting('sidecar_iperf_fallback', '1')
-        sidecar_proxy_fallback = get_setting('sidecar_proxy_fallback', '0') == '1'
+        sidecar_proxy_fallback = not isolated and get_setting('sidecar_proxy_fallback', '0') == '1'
 
         # ── Load WireGuard profile for this server (profile-aware switch) ────
         with get_db() as _db_ss:
             _srv_row = _db_ss.execute(
                 'SELECT vpn_profile_id FROM servers WHERE name = ?', (server_name,)
             ).fetchone()
-        _ss_profile_id = _srv_row['vpn_profile_id'] if _srv_row else None
+        _ss_profile_id = profile_id if isolated and profile_id is not None else (_srv_row['vpn_profile_id'] if _srv_row else None)
         _ss_wg_profile = None
         _ss_sidecar_override: dict[str, str] = {}
         _ss_sidecar_reuse = False
@@ -2558,7 +2574,7 @@ def _do_single_server(app, server_name: str, filter_type: str):
                         logger.info('Proxy fallback failed → reverting Gluetun to %s', orig_sv)
                         switch_server(orig_sv, orig_ft, container, compose_dir, project)
 
-            if result:
+            if result and not isolated:
                 # Test succeeded (sidecar or proxy fallback) → switch real Gluetun
                 logger.info('Single-server test passed (%.1f Mbps) → switching Gluetun to %s',
                             result['dl'], server_name)
@@ -2660,6 +2676,10 @@ def _record_test(
              jitter_ms, packet_loss_pct, ping_min_ms, ping_max_ms, dns_latency_ms,
              trigger, dl_single_mbps),
         )
+
+    if success and method == 'sidecar':
+        from .database import set_setting
+        set_setting('setup_sidecar_succeeded', '1')
 
 
 def _record_switch(
@@ -3972,10 +3992,11 @@ def trigger_quick_now(app):
     t.start()
 
 
-def trigger_single_server(app, server_name: str, filter_type: str):
+def trigger_single_server(app, server_name: str, filter_type: str, *, isolated: bool = False, profile_id: int | None = None):
     t = threading.Thread(
         target=test_single_server,
         args=[app, server_name, filter_type],
+        kwargs={'isolated': isolated, 'profile_id': profile_id},
         daemon=True,
         name=f'test-{server_name}',
     )

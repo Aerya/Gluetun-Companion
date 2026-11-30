@@ -122,7 +122,7 @@ services:
       - SECRET_KEY=remplacer-par-une-chaine-aleatoire
       - GLUETUN_HOST=host.docker.internal
       # Optionnel : définissez cette adresse sur host.docker.internal si GLUETUN_HOST est un nom de service Docker.
-      # - SIDECAR_HOST=host.docker.internal
+      - SIDECAR_HOST=host.docker.internal
       - GLUETUN_PROXY_PORT=8887
       - GLUETUN_CONTAINER=gluetun
       - COMPOSE_DIR=/compose
@@ -262,3 +262,64 @@ Le proxy dédié n’ajoute donc aucune autorisation pour les *autres* clients d
 **Réglages** (**Paramètres → Trafic VPN**) : activation, fréquence de collecte (3 à 60 s, 5 s par défaut), conservation du détail horaire (90 j par défaut) et journalier (730 j par défaut ; 0 = illimité), unités, et réinitialisation confirmée des statistiques, sans effet sur le VPN. Les totaux mensuels sont toujours conservés.
 
 **Prometheus.** `/metrics` expose `gluetun_companion_vpn_traffic_received_bytes_total` et `gluetun_companion_vpn_traffic_sent_bytes_total` (compteurs), les débits courants `..._receive_bytes_per_second` et `..._transmit_bytes_per_second`, `gluetun_companion_vpn_tunnel_up`, `gluetun_companion_vpn_tunnel_healthy` et `gluetun_companion_vpn_traffic_monitoring_available{status}`. Le dashboard Grafana fourni comprend une section « Trafic VPN réel ». L’API REST propose `GET /api/v1/traffic` (et `?range=24h`, `7d`, `30d`, `months`…).
+
+### Premier test et diagnostic des sidecars
+
+Le **Guide de démarrage** (bouton `?`) vérifie le conteneur Gluetun détecté,
+la présence d’un profil VPN et le premier benchmark sidecar réussi. Il permet
+l’import explicite du profil actif, l’enregistrement de l’adresse de l’hôte Docker
+et le lancement d’un test sur un seul serveur. Les instructions et paramètres
+avancés sont repliés jusqu’à une première réussite ; ils restent ouvrables à tout
+moment. Le test utilise les profils et options sidecar existants ; pour WireGuard,
+configurez une seconde identité ou autorisez explicitement la réutilisation du profil.
+
+Companion crée automatiquement `gluetun-companion-test` et
+`gluetun-companion-sidecar`, puis les supprime après le test. **Ne les ajoutez pas
+comme services permanents dans votre Compose.** Le port API du sidecar est publié
+sur l’hôte Docker. Si `GLUETUN_HOST=gluetun-test` désigne votre Gluetun existant,
+il ne convient pas nécessairement au sidecar. Sur Synology, utilisez par exemple :
+
+```yaml
+services:
+  gluetun-companion:
+    environment:
+      - GLUETUN_HOST=gluetun-test
+      - SIDECAR_HOST=192.168.1.20  # à remplacer par l’IP LAN de votre NAS
+```
+
+Appliquez le projet pour recréer Companion après un changement d’environnement.
+L’adresse enregistrée dans le guide prime sur `SIDECAR_HOST`, puis sur le repli
+historique `GLUETUN_HOST`. Elle prend effet au prochain test sans recréation ;
+indiquez un nom d’hôte ou une IP, sans `http://`, port ni identifiants. Le port
+reste réglable dans les paramètres sidecar. L’adresse n’est validée en connexion
+que pendant le test, depuis Companion.
+
+Les échecs distinguent désormais une **API inaccessible**, une **erreur HTTP**,
+une **réponse invalide** et un **VPN pas encore prêt**. Le diagnostic indique
+l’endpoint interrogé et les points à contrôler, sans corps de réponse ni jeton
+sidecar. Dans Dashboard et Historique, cliquez sur **Échec — voir le détail** :
+le texte est consultable au clavier et sur mobile, et copiable (ou sélectionnable
+si le navigateur refuse le presse-papiers).
+
+Après nettoyage, le délai de fermeture des sessions VPN est affiché avec le temps
+restant. L’arrêt du benchmark et une bascule manuelle interrompent cette attente ;
+le délai configuré n’est pas supprimé pour les tests qui se poursuivent.
+
+**Versions réellement utilisées.** Le guide affiche l’ID d’image Docker, les
+digests disponibles et les métadonnées OCI de version/révision des conteneurs
+présents. Le sidecar apparaît pendant son exécution seulement : rafraîchissez le
+guide pendant un test. Une métadonnée absente reste affichée comme absente ;
+le tag `latest` ne prouve pas que l’image locale est à jour.
+
+**Trafic VPN sans Grafana.** Dashboard et la page **Trafic** présentent les débits
+et volumes réels, indépendamment des benchmarks. Si Docker refuse la lecture,
+ajoutez `EXEC: 1` dans `environment` du service `socket-proxy` réservé à Companion,
+appliquez le projet pour recréer ce proxy, puis enregistrez **Paramètres → Trafic
+VPN** pour relancer immédiatement la vérification. Cette permission permet des
+commandes dans les conteneurs via ce proxy : gardez-le privé. Pour un proxy partagé,
+consultez plus haut l’option `TRAFFIC_DOCKER_HOST` avec proxy dédié. La collecte doit
+être activée ; l’historique commence à sa mise en fonctionnement.
+
+Le test du guide reste isolé : il ne bascule pas le Gluetun principal après réussite
+et ne déclenche pas le repli proxy en cas d’échec. Les tests de la page Serveurs
+conservent leur comportement habituel.

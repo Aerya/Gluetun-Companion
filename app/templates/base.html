@@ -235,6 +235,9 @@
     </div>
   </div>
 
+  <div id="sidecar-settle" class="alert alert-info d-none" role="status">
+    {{ t.settle_label }} <span id="sidecar-settle-seconds">0</span> s
+  </div>
   {% block content %}{% endblock %}
 </div>
 
@@ -448,6 +451,9 @@ window._onVpnStatus       = function(d) {};   // page-level hook (no-op default)
         const modeEl    = document.getElementById('bench-mode-label');
         const wrapEl    = document.getElementById('live-testing-wrap');
         const stopBtn   = document.getElementById('btn-stop-bench');
+        const settle = Number(d.benchmark_settle_remaining || 0);
+        document.getElementById('sidecar-settle').classList.toggle('d-none', settle <= 0);
+        document.getElementById('sidecar-settle-seconds').textContent = String(settle);
         if (d.benchmark_running || d.benchmark_stop_requested) {
           if (banner) banner.classList.remove('d-none');
           const mode = d.benchmark_mode || '';
@@ -621,5 +627,24 @@ function showToast(message, type) {
 </script>
 {% block scripts %}{% endblock %}
 {% block footer %}{% endblock %}
+<script>
+document.addEventListener('click', async function(event) {
+  const button = event.target.closest('.diagnostic-copy');
+  if (!button) return;
+  const detail = button.closest('.diagnostic-detail');
+  const text = detail.querySelector('pre').textContent;
+  const status = detail.querySelector('.diagnostic-copy-status');
+  try {
+    await navigator.clipboard.writeText(text);
+    status.textContent = {{ t.diagnostic_copied | tojson }};
+  } catch (_) {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(detail.querySelector('pre'));
+    selection.removeAllRanges(); selection.addRange(range);
+    status.textContent = {{ t.diagnostic_select | tojson }};
+  }
+});
+</script>
 </body>
 </html>

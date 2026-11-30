@@ -1,0 +1,59 @@
+<div class="card p-3 mb-3">
+  <h2 class="h5">{{ t.setup_title }}</h2>
+  <ul class="list-unstyled mb-2">
+    {% for label, ok in [(t.setup_detection, setup.detected), (t.setup_profile, setup.profiles)] %}
+    <li class="mb-1"><span class="badge {{ 'bg-success' if ok else 'bg-secondary' }}">{{ t.setup_ok if ok else t.setup_pending }}</span> {{ label }}{% if loop.first %} : <code>{{ setup.container }}</code>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  <h3 class="h6">{{ t.setup_address }}</h3>
+  <p class="small">{{ t.setup_host_help }}</p>
+  {% if not setup.host_explicit %}<p class="alert alert-warning small">{{ t.setup_host_fallback }}</p>{% endif %}
+  <form method="post" action="{{ url_for('main.getting_started_sidecar_host') }}" class="mb-3">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <label for="setup-sidecar-host" class="form-label">SIDECAR_HOST</label>
+    <input id="setup-sidecar-host" name="sidecar_host" value="{{ setup.host }}" class="form-control mb-2" required maxlength="253" aria-describedby="setup-host-note">
+    <p id="setup-host-note" class="small text-muted">{{ 'Cette valeur enregistrée dans l’interface prime sur la variable d’environnement. Elle est utilisée au prochain test.' if lang == 'fr' else 'This saved UI value overrides the environment variable. It takes effect on the next test.' }}</p>
+    <button class="btn btn-outline-primary">{{ t.setup_save }}</button>
+  </form>
+  <h3 class="h6">{{ t.setup_success }} <span class="badge {{ 'bg-success' if setup.first_success else 'bg-secondary' }}">{{ t.setup_ok if setup.first_success else t.setup_pending }}</span></h3>
+  <p class="small">{{ t.setup_test_help }}</p>
+  <p class="small text-muted">{{ 'Ce test reste isolé : aucune bascule du Gluetun principal, ni repli proxy.' if lang == 'fr' else 'This test stays isolated: no main Gluetun switch or proxy fallback.' }}</p>
+  {% if setup.servers %}
+  <form method="post" action="{{ url_for('main.getting_started_test') }}" class="mb-2">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <label for="setup-profile" class="form-label">{{ t.set_tab_wireguard }}</label>
+    <select id="setup-profile" name="profile_id" class="form-select mb-2" required>
+      {% for profile in setup.vpn_profiles %}<option value="{{ profile.id }}">{{ profile.name }}</option>{% endfor %}
+    </select>
+    <p class="small">{{ t.setup_profile_hint }} <a href="{{ url_for('main.settings') }}#wireguard">{{ t.set_tab_wireguard }}</a></p>
+    <label for="setup-server" class="form-label">{{ t.nav_servers }}</label>
+    <select id="setup-server" name="server_id" class="form-select mb-2">{% for server in setup.servers %}<option value="{{ server.id }}">{{ server.name }}</option>{% endfor %}</select>
+    <button class="btn btn-primary" {% if not setup.detected or not setup.profiles or not setup.host_valid %}disabled{% endif %}>{{ t.setup_test }}</button>
+  </form>
+  {% else %}<p>{{ t.setup_no_servers }}</p>{% endif %}
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('main.servers') }}">{{ t.nav_servers }}</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('main.history', show_failed='1') }}">{{ t.nav_history }}</a>
+  </div>
+</div>
+<div class="alert alert-info">
+  <p>{{ t.setup_traffic }}</p>
+  <p class="small">{{ t.setup_exec }}</p>
+  <a href="{{ url_for('main.traffic') }}">{{ t.nav_traffic }}</a>
+</div>
+<details class="card p-3 mb-3">
+  <summary>{{ t.setup_images }}</summary>
+  <p class="small mt-2">{{ t.setup_images_help }}</p>
+  {% for name in ['companion', 'sidecar'] %}
+    {% set image = setup.images.get(name) %}
+    <h3 class="h6">{{ name }}</h3>
+    {% if image %}
+    <dl class="small" style="overflow-wrap:anywhere">
+      <dt>ID</dt><dd><code>{{ image.image_id }}</code></dd>
+      <dt>{{ t.setup_revision }}</dt><dd><code>{{ image.revision or '—' }}</code></dd>
+      <dt>{{ t.setup_version }}</dt><dd>{{ image.version or '—' }}</dd>
+      <dt>Digest</dt><dd><code>{{ image.digests | join(', ') or '—' }}</code></dd>
+    </dl>
+    {% else %}<p class="text-muted small">{{ t.setup_image_absent }}</p>{% endif %}
+  {% endfor %}
+</details>

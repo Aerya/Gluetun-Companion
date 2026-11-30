@@ -121,7 +121,7 @@ services:
       - SECRET_KEY=replace-with-a-random-string
       - GLUETUN_HOST=host.docker.internal
       # Optional: set this to host.docker.internal when GLUETUN_HOST is a Docker service name.
-      # - SIDECAR_HOST=host.docker.internal
+      - SIDECAR_HOST=host.docker.internal
       - GLUETUN_PROXY_PORT=8887
       - GLUETUN_CONTAINER=gluetun
       - COMPOSE_DIR=/compose
@@ -261,3 +261,60 @@ The dedicated proxy therefore adds no permission for *other* clients of the main
 **Settings** (**Settings → VPN traffic**): enable/disable, collection interval (3 to 60 s, 5 s by default), hourly (90 d by default) and daily (730 d by default; 0 = unlimited) retention, units, and a confirmed statistics reset that does not affect the VPN. Monthly totals are always kept.
 
 **Prometheus.** `/metrics` exposes `gluetun_companion_vpn_traffic_received_bytes_total` and `gluetun_companion_vpn_traffic_sent_bytes_total` (counters), the current rates `..._receive_bytes_per_second` and `..._transmit_bytes_per_second`, `gluetun_companion_vpn_tunnel_up`, `gluetun_companion_vpn_tunnel_healthy` and `gluetun_companion_vpn_traffic_monitoring_available{status}`. The bundled Grafana dashboard includes a "Real VPN traffic" section. The REST API offers `GET /api/v1/traffic` (plus `?range=24h`, `7d`, `30d`, `months`…).
+
+### First test and sidecar diagnostics
+
+The **Getting started** guide (`?` button) checks Gluetun detection, the presence
+of a VPN profile and the first successful sidecar benchmark. It supports explicit
+active-profile import, saving the Docker host address and testing one server.
+Advanced instructions and settings stay collapsed until the first success; they
+can always be opened manually. Tests use existing VPN profiles and sidecar options;
+for WireGuard, configure a separate identity or explicitly allow profile reuse.
+
+Companion creates `gluetun-companion-test` and `gluetun-companion-sidecar`
+automatically and removes them after testing. **Do not add them as permanent
+Compose services.** The sidecar API port is published on the Docker host. If
+`GLUETUN_HOST=gluetun-test` points to your existing Gluetun container, it may be the
+wrong address for the sidecar. On Synology, for example:
+
+```yaml
+services:
+  gluetun-companion:
+    environment:
+      - GLUETUN_HOST=gluetun-test
+      - SIDECAR_HOST=192.168.1.20  # replace with your NAS LAN IP
+```
+
+Apply the project to recreate Companion after environment changes. The address
+saved in the guide overrides `SIDECAR_HOST`, then the legacy `GLUETUN_HOST`
+fallback. It takes effect on the next test without recreation. Enter a hostname
+or IP without `http://`, port or credentials; the port remains configurable in
+sidecar settings. Connectivity is verified from Companion during the actual test.
+
+Failures now distinguish **unreachable API**, **HTTP error**, **invalid response**
+and **VPN not ready**. Diagnostics include the endpoint and troubleshooting hints,
+without response bodies or sidecar tokens. On Dashboard and History, click
+**Failure — view details** for keyboard- and mobile-accessible text and a copy
+button (or selectable text when clipboard access is unavailable).
+
+After cleanup, the VPN session cooldown displays its remaining time. Stopping a
+benchmark or requesting a manual switch interrupts that wait; continuing tests
+still respect the configured delay.
+
+**Actual image versions.** The guide shows Docker image IDs, available digests
+and OCI version/revision metadata for existing containers. The sidecar appears
+only while running: refresh the guide during a test. Missing metadata stays
+explicitly unavailable; the `latest` tag does not prove your local image is current.
+
+**VPN traffic without Grafana.** Dashboard and **Traffic** display actual rates
+and volumes independently of benchmarks. If Docker refuses collection, add
+`EXEC: 1` under `environment` of the socket-proxy dedicated to Companion, apply
+the project to recreate that proxy, then save **Settings → VPN traffic** to
+recheck permissions immediately. This permission allows commands in containers
+through that proxy: keep it private. For a shared proxy, see the dedicated-proxy
+option using `TRAFFIC_DOCKER_HOST` above. Collection must be enabled; history
+starts when collection becomes available.
+
+The guide’s test stays isolated: it does not switch the main Gluetun after success
+or fall back to proxy testing on failure. Tests on the Servers page retain their
+existing behaviour.
