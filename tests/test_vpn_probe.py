@@ -15,6 +15,18 @@ class _FakeResponse:
 
 
 class ProbeStatusTest(unittest.TestCase):
+    def test_diagnostics_are_bounded(self):
+        from app.gluetun import probe_diagnostic
+        from requests.exceptions import Timeout, ProxyError
+        for error, reason in [(Timeout(), 'timeout'), (ProxyError('private'), 'proxy'),
+                              (ProxyError('Tunnel connection failed: 407'), 'auth'),
+                              (OSError('private'), 'failed')]:
+            with patch('app.gluetun._probe', side_effect=error):
+                self.assertEqual(probe_diagnostic('vpn', 8888), ('stopped', None, reason))
+        for code, reason in [(407, 'auth'), (502, 'http'), (200, '')]:
+            with patch('app.gluetun._probe', return_value=_FakeResponse(code)):
+                self.assertEqual(probe_diagnostic('vpn', 8888)[2], reason)
+
     def test_one_request_yields_status_and_ip(self):
         with patch('app.gluetun.requests.get', return_value=_FakeResponse()) as mock_get:
             status, ip = probe_status('gluetun', 8888)

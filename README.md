@@ -332,3 +332,7 @@ consultez plus haut l’option `TRAFFIC_DOCKER_HOST` avec proxy dédié. La coll
 Le test du guide reste isolé : il ne bascule pas le Gluetun principal après réussite
 et ne déclenche pas le repli proxy en cas d’échec. Les tests de la page Serveurs
 conservent leur comportement habituel.
+
+### Sortie VPN non confirmée malgré du trafic sur wg1
+
+Le tableau de bord teste la sortie HTTPS via le proxy HTTP de Gluetun. La page Trafic lit les compteurs réseau et le healthcheck Docker séparément. Si le test échoue, vérifiez que le proxy HTTP est actif, que `GLUETUN_HOST` et `GLUETUN_PROXY_PORT` sont accessibles depuis Companion et que les identifiants concordent (407). Une cible de test indisponible peut aussi expliquer cet état. Les protections de bascule restent actives. Les valeurs historiques `stopped` et `vpn_connected=false` signalent une sortie non confirmée.
