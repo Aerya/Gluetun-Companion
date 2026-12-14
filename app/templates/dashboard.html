@@ -149,6 +149,9 @@
         <span id="vpnStatusDot" class="dot dot-{{ vpn_status }}" style="width:12px;height:12px;flex-shrink:0"></span>
         <span id="vpnStatusLabel" class="fw-semibold" style="font-size:1rem">{{ t.dash_status_running if vpn_status == 'running' else t.dash_status_stopped }}</span>
       </div>
+      <div id="probeReason" class="small text-warning mb-2 {{ 'd-none' if vpn_status == 'running' }}">
+        {{ t.get('probe_' ~ probe_reason, t.probe_failed) if vpn_status != 'running' else '' }}
+      </div>
       {# Always rendered so the 3s poll can reveal/hide it without a page reload. #}
       <div id="vpnIpRow" class="d-flex align-items-center gap-2 mb-2 {{ '' if public_ip else 'd-none' }}">
         <i class="bi bi-globe2 text-muted" style="font-size:.85rem"></i>
@@ -962,8 +965,13 @@ const _chartUl = '#fbbf24';
 // and the "not connected" badge stay frozen until a manual refresh.
 const _vpnUpLabel   = '{{ t.dash_status_running }}';
 const _vpnDownLabel = '{{ t.dash_status_stopped }}';
+const probeReasons = {{ dict(auth=t.probe_auth, proxy=t.probe_proxy, timeout=t.probe_timeout,
+                             http=t.probe_http, failed=t.probe_failed) | tojson }};
 window._onVpnStatus = function (d) {
   const up      = d.vpn_status === 'running';
+  const reason = document.getElementById('probeReason');
+  reason.classList.toggle('d-none', up);
+  reason.textContent = up ? '' : (probeReasons[d.probe_reason] || probeReasons.failed);
   const dot     = document.getElementById('vpnStatusDot');
   const label   = document.getElementById('vpnStatusLabel');
   const ipRow   = document.getElementById('vpnIpRow');

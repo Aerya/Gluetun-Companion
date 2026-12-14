@@ -1804,27 +1804,38 @@ def restart_containers_in_order(
 # Proxy-based VPN status / IP helpers
 # ---------------------------------------------------------------------------
 
+def probe_diagnostic(
+    proxy_host: str,
+    proxy_port: int,
+    proxy_user: str | None = None,
+    proxy_password: str | None = None,
+) -> tuple[str, str | None, str]:
+    """Keep the legacy status and expose only a bounded, credential-free reason."""
+    try:
+        resp = _probe(proxy_host, proxy_port, proxy_user, proxy_password)
+        if resp.status_code != 200:
+            return 'stopped', None, 'auth' if resp.status_code == 407 else 'http'
+        for line in resp.text.splitlines():
+            if line.startswith('ip='):
+                return 'running', line[3:].strip(), ''
+        return 'running', None, ''
+    except requests.exceptions.ProxyError as exc:
+        # HTTPS CONNECT failures can surface as ProxyError instead of a response.
+        return 'stopped', None, 'auth' if 'Tunnel connection failed: 407' in str(exc) else 'proxy'
+    except requests.exceptions.Timeout:
+        return 'stopped', None, 'timeout'
+    except Exception:
+        return 'stopped', None, 'failed'
+
+
 def probe_status(
     proxy_host: str,
     proxy_port: int,
     proxy_user: str | None = None,
     proxy_password: str | None = None,
 ) -> tuple[str, str | None]:
-    """Return ``(vpn_status, public_ip)`` from a single proxy round-trip.
-
-    The probe reports both facts in one body, so callers needing both should
-    use this rather than pairing get_vpn_status() with get_public_ip().
-    """
-    try:
-        resp = _probe(proxy_host, proxy_port, proxy_user, proxy_password)
-        if resp.status_code != 200:
-            return 'stopped', None
-        for line in resp.text.splitlines():
-            if line.startswith('ip='):
-                return 'running', line[3:].strip()
-        return 'running', None
-    except Exception:
-        return 'stopped', None
+    """Compatibility for callers consuming the two original fields."""
+    return probe_diagnostic(proxy_host, proxy_port, proxy_user, proxy_password)[:2]
 
 
 def get_vpn_status(

@@ -174,7 +174,7 @@
         </li>
         <li class="nav-item">
           <span id="vpn-down-badge" class="badge bg-danger d-none" style="animation:vpnBlink 1s step-start infinite">
-            <i class="bi bi-exclamation-triangle-fill"></i> VPN down
+            <i class="bi bi-exclamation-triangle-fill"></i> {{ t.dash_vpn_not_connected }}
           </span>
         </li>
         <li class="nav-item">
@@ -409,7 +409,7 @@ function cycleTheme() {
 // legacy alias kept for any inline onclick="toggleTheme()" references
 function toggleTheme() { cycleTheme(); }
 
-// ── VPN down alert (fed by the 3s status poll, after 2 consecutive failures) ──
+// ── Proxy probe alert (fed by the 3s status poll, after 2 consecutive failures) ──
 (function () {
   let downCount = 0;
   window._updateVpnBadge = function (d) {
