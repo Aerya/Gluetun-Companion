@@ -336,3 +336,7 @@ starts when collection becomes available.
 The guide’s test stays isolated: it does not switch the main Gluetun after success
 or fall back to proxy testing on failure. Tests on the Servers page retain their
 existing behaviour.
+
+### VPN unverified despite traffic on wg1
+
+The dashboard tests HTTPS egress through Gluetun's HTTP proxy. Traffic reads interface counters and Docker health separately. If the check fails, verify that the HTTP proxy is enabled, that Companion can reach `GLUETUN_HOST` on `GLUETUN_PROXY_PORT`, and that credentials match (407). The test endpoint may also be unavailable. Switch safeguards remain active. Legacy `stopped` and `vpn_connected=false` indicate unverified egress.

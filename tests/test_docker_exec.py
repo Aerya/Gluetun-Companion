@@ -310,7 +310,7 @@ class ExecStateSurfaceTest(unittest.TestCase):
             sess['logged_in'] = True
             sess['username'] = 'admin'
             sess['_csrf_token'] = 'csrf-test'
-        for target, value in (('app.routes.probe_status', ('running', '1.2.3.4')),
+        for target, value in (('app.routes.probe_diagnostic', ('running', '1.2.3.4', '')),
                               ('app.routes.get_current_filters', {'name': 'Chamukuy,Bunda'})):
             p = patch(target, return_value=value)
             p.start()
@@ -345,6 +345,15 @@ class ExecStateSurfaceTest(unittest.TestCase):
         data = self.client.get('/api/status').get_json()
         self.assertEqual(data['current_server'], 'Bunda')
         self.assertIs(data['current_server_verified'], False)
+
+    def test_proxy_failure_does_not_claim_disconnection(self):
+        self._active({'name': 'Bunda', 'source': 'observed', 'verified': False})
+        with patch('app.routes.probe_diagnostic', return_value=('stopped', None, 'auth')):
+            html = self.client.get('/').get_data(as_text=True)
+            self.assertIn('Sortie VPN non confirmée', html)
+            self.assertIn('identifiants (407)', html)
+            self.assertNotIn('VPN down', html)
+            self.assertEqual(self.client.get('/api/status').get_json()['probe_reason'], 'auth')
 
     def test_dashboard_marks_unverified_server(self):
         from app.i18n import TRANSLATIONS

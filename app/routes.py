@@ -34,7 +34,7 @@ from .caching import cache
 from .gluetun import (
     FILTER_VARS, FILTER_LABELS,
     get_current_filters, get_active_server, get_active_server_info, format_filters,
-    get_public_ip, get_public_ips, probe_status, switch_server,
+    get_public_ip, get_public_ips, probe_diagnostic, switch_server,
     wireguard_config_file_state, WG_CONFIG_PRESENT, WG_CONFIG_UNKNOWN,
     apply_dns_filtering,
     wait_for_vpn, restart_network_dependents,
@@ -341,12 +341,13 @@ def _vpn_snapshot() -> dict:
     px_pass = get_setting('proxy_password') or None
     container = cfg['GLUETUN_CONTAINER']
 
-    vpn_status, public_ip = probe_status(
+    vpn_status, public_ip, probe_reason = probe_diagnostic(
         cfg['GLUETUN_HOST'], cfg['GLUETUN_PROXY_PORT'], px_user, px_pass,
     )
     active = get_active_server_info(container)
     return {
         'vpn_status':     vpn_status,
+        'probe_reason':   probe_reason,
         'public_ip':      public_ip,
         'current_server': active['name'] or format_filters(get_current_filters(container)),
         'current_server_source':   active['source'],
@@ -674,7 +675,7 @@ def dashboard():
     px_user    = get_setting('proxy_username') or None
     px_pass    = get_setting('proxy_password') or None
 
-    vpn_status, public_ip = probe_status(proxy_host, proxy_port, px_user, px_pass)
+    vpn_status, public_ip, probe_reason = probe_diagnostic(proxy_host, proxy_port, px_user, px_pass)
     current_filters    = get_current_filters(container)
     active_info        = get_active_server_info(container)
     active_server_name = active_info['name'] or ''
@@ -824,6 +825,7 @@ def dashboard():
         traffic_live=traffic_live,
         traffic_units=_traffic_units(),
         vpn_status=vpn_status,
+        probe_reason=probe_reason,
         public_ip=public_ip,
         current_server=current_server,
         active_server_name=active_server_name,
@@ -4333,6 +4335,7 @@ def api_status():
     history_counts = _server_history_counts()
     result = {
         'vpn_status':             snapshot['vpn_status'],
+        'probe_reason':           snapshot.get('probe_reason', ''),
         'public_ip':              snapshot['public_ip'],
         'current_server':         snapshot['current_server'],
         'current_server_verified': snapshot.get('current_server_verified', False),
