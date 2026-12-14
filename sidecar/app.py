@@ -9,13 +9,13 @@ API
 ---
 GET  /health           → {"vpn": true, "ip": "x.x.x.x"}  (503 if VPN not up)
 
-POST /test?duration=8&streams=4&method=dual&iperf_fallback=1
+POST /test?duration=8&streams=4&method=dual&iperf_fallback=1&ip_mode=dual
                        → {
                            "download_mbps": 450.0,     # avg of succeeded sources
                            "upload_mbps": 220.0,
                            "latency_ms": 15.0,
                            "method": "dual",
-                           "ip": "x.x.x.x",
+                           "ip": "x.x.x.x", "ipv4": "x.x.x.x", "ipv6": null,
                            "dl_ookla": 460.0,          # null if not run / failed
                            "ul_ookla": 230.0,
                            "dl_librespeed": 440.0,
@@ -60,6 +60,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from statistics import median, pstdev
 
 import requests
+if __name__ in ('__main__', 'app') and not __package__:
+    from public_ips import MODES, measure
+else:
+    from sidecar.public_ips import MODES, measure
 from flask import Flask, jsonify, request
 
 app = Flask(__name__)
@@ -357,6 +361,9 @@ def catalogue():
 @app.route('/test', methods=['GET', 'POST'])
 def test():
     _require_auth()
+    mode = request.args.get('ip_mode', 'dual')
+    if mode not in MODES:
+        return jsonify(error='invalid_ip_mode'), 400
     duration       = max(4, min(60, int(request.args.get('duration', 8))))
     streams        = max(1, min(16, int(request.args.get('streams', 4))))
     method         = request.args.get('method', 'dual')
@@ -427,12 +434,13 @@ def test():
         fut_lat  = ex.submit(_measure_latency)
         fut_stab = ex.submit(_measure_stability, 20, 0.2)
         fut_dns  = ex.submit(_measure_dns)
-        fut_ip   = ex.submit(_get_public_ip)
+        fut_ip   = ex.submit(measure, mode, proxies=None)
 
         result['latency_ms']     = fut_lat.result()
         stability                = fut_stab.result()
         result['dns_latency_ms'] = fut_dns.result()
-        result['ip']             = fut_ip.result()
+        result['ipv4'], result['ipv6'] = fut_ip.result()
+        result['ip'] = result['ipv4'] or result['ipv6']
 
     if stability:
         result['jitter_ms']       = stability['jitter_ms']
@@ -860,17 +868,6 @@ def _measure_latency() -> float | None:
         except Exception:
             pass
     return round(median(values), 1) if values else None
-
-
-def _get_public_ip() -> str | None:
-    try:
-        resp = requests.get(_PROBE_URL, timeout=10)
-        for line in resp.text.splitlines():
-            if line.startswith('ip='):
-                return line[3:].strip()
-    except Exception:
-        pass
-    return None
 
 
 if __name__ == '__main__':

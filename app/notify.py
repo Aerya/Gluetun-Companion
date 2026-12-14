@@ -141,16 +141,14 @@ def _switch_discord_payload(
     to_label   = _strip_filter(to_server)
 
     from_value = f'`{from_label}`' if from_server else '—'
-    if from_ipv4:
-        from_value += f'\n`{from_ipv4}`'
-        if from_ipv6:
-            from_value += f'\n`{from_ipv6}`'
+    for address in (from_ipv4, from_ipv6):
+        if address:
+            from_value += f'\n`{address}`'
 
     to_value = f'`{to_label}`'
-    if to_ipv4:
-        to_value += f'\n`{to_ipv4}`'
-        if to_ipv6:
-            to_value += f'\n`{to_ipv6}`'
+    for address in (to_ipv4, to_ipv6):
+        if address:
+            to_value += f'\n`{address}`'
 
     fields = [
         {'name': t['notif_field_from'], 'value': from_value, 'inline': True},
@@ -205,13 +203,11 @@ def _switch_text_body(
 ) -> str:
     gain     = (to_mbps - from_mbps) if (from_mbps and to_mbps) else None
     from_part = _strip_filter(from_server) or '?'
-    if from_ipv4:
-        from_part += f' ({from_ipv4})'
+    if from_ipv4 or from_ipv6:
+        from_part += ' (' + ' / '.join(filter(None, (from_ipv4, from_ipv6))) + ')'
     to_part = _strip_filter(to_server)
-    if to_ipv4:
-        to_part += f' ({to_ipv4})'
-        if to_ipv6:
-            to_part += f' / {to_ipv6}'
+    if to_ipv4 or to_ipv6:
+        to_part += ' (' + ' / '.join(filter(None, (to_ipv4, to_ipv6))) + ')'
 
     lines = [f'🔄 {from_part} → {to_part}']
     if from_mbps is not None and to_mbps is not None:
@@ -387,8 +383,8 @@ def send_already_best_notification(
             lines = [server_label]
             if speed_mbps is not None:
                 lines.append(f'{t.get("notif_text_speed", "Speed")} : {speed_mbps:.1f} Mbps')
-            if ipv4:
-                ip = ipv4 + (f' / {ipv6}' if ipv6 else '')
+            if ipv4 or ipv6:
+                ip = ' / '.join(filter(None, (ipv4, ipv6)))
                 lines.append(f'{t.get("notif_text_ip", "IP")} : {ip}')
             if companion_url:
                 lines.append(companion_url)
@@ -710,8 +706,8 @@ def send_quick_check_notification(
                     'value':  f'{last_mbps:.1f} Mbps ({sign}{diff:.1f})',
                     'inline': True,
                 })
-            if ipv4:
-                ip_val = ipv4 + (f'\n`{ipv6}`' if ipv6 else '')
+            if ipv4 or ipv6:
+                ip_val = '\n'.join(filter(None, (ipv4, ipv6)))
                 fields.append({'name': 'IP', 'value': f'`{ip_val}`', 'inline': True})
             payload = _discord_base_payload(title, 0x58a6ff, fields, t, companion_url)
             _post_discord(discord_url, payload, mention, 'quick_check', mention_level)
@@ -726,8 +722,8 @@ def send_quick_check_notification(
                 diff = speed_mbps - last_mbps
                 sign = '+' if diff >= 0 else ''
                 lines.append(f'{t.get("notif_quick_check_baseline", "Baseline")} : {last_mbps:.1f} Mbps ({sign}{diff:.1f})')
-            if ipv4:
-                lines.append(f'IP : {ipv4}' + (f' / {ipv6}' if ipv6 else ''))
+            if ipv4 or ipv6:
+                lines.append('IP : ' + ' / '.join(filter(None, (ipv4, ipv6))))
             if companion_url:
                 lines.append(companion_url)
             _notify_apprise(
@@ -985,8 +981,8 @@ def send_pool_rotation_notification(
                     'name': t.get('notif_pool_speed', 'Débit mesuré après bascule'),
                     'value': f'{dl_mbps:.1f} Mbps', 'inline': True,
                 })
-            if to_ipv4:
-                ip_val = to_ipv4 + (f' / {to_ipv6}' if to_ipv6 else '')
+            if to_ipv4 or to_ipv6:
+                ip_val = ' / '.join(filter(None, (to_ipv4, to_ipv6)))
                 fields.append({'name': 'IP', 'value': f'`{ip_val}`', 'inline': True})
             payload = _discord_base_payload(title, 0x58a6ff, fields, t, companion_url)
             _post_discord(discord_url, payload, mention, 'pool_rotation', mention_level)
@@ -1002,8 +998,8 @@ def send_pool_rotation_notification(
             ]
             if dl_mbps is not None:
                 lines.append(f'{t.get("notif_pool_speed", "Débit")} : {dl_mbps:.1f} Mbps')
-            if to_ipv4:
-                ip_str = to_ipv4 + (f' / {to_ipv6}' if to_ipv6 else '')
+            if to_ipv4 or to_ipv6:
+                ip_str = ' / '.join(filter(None, (to_ipv4, to_ipv6)))
                 lines.append(f'IP : {ip_str}')
             if companion_url:
                 lines.append(companion_url)

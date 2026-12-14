@@ -92,6 +92,16 @@ Ces deux profils acceptent des plafonds inclusifs de gigue et d’échecs. Laiss
 
 La fenêtre de nouveautés apparaît une fois par navigateur sur le tableau de bord, dans la langue de l’interface. Cliquez sur le mégaphone pour la relire. Si le stockage local est bloqué, utilisez ce bouton pour l’ouvrir manuellement.
 
+### Vérifier les adresses de sortie du VPN
+
+Dans **Paramètres → Connexion VPN → Adresses publiques à vérifier**, choisissez IPv4, IPv6 ou **IPv4 + IPv6** (par défaut). Gardez les deux pour détecter une famille manquante. Sur un VPN exclusivement IPv4, sélectionnez IPv4 pour éviter les requêtes IPv6 inutiles. Le choix concerne les adresses mesurées et affichées en direct et les prochains tests. Il ne force ni le routage, ni la famille des tests de débit et ne modifie pas les données historiques.
+
+Le tableau de bord réutilise l’adresse de la sonde de connexion et conserve le résultat complémentaire jusqu’à 30 secondes. Une adresse indisponible ne signifie pas que le VPN est coupé. Les sondes HTTPS utilisent `api.ipify.org` puis `ipv4.icanhazip.com` pour IPv4, `ipv6.icanhazip.com` puis `api6.ipify.org` pour IPv6. Companion passe toujours par le proxy configuré. Le sidecar utilise le tunnel de test. Chaque réponse est vérifiée avant enregistrement.
+
+Mettez à jour **Companion et son sidecar**. Pour mesurer IPv6 en mode isolé, le profil VPN de test doit prendre en charge IPv6. Le clone privilégie un réseau Docker bridge IPv6 non interne déjà attaché à Gluetun, avec une adresse distincte. Sans réseau compatible ou sans accès à son inspection, le réseau par défaut reste utilisé. Dans ce cas, le test isolé peut manquer d’IPv6 même quand le VPN principal en dispose.
+
+Les adresses disponibles figurent dans le statut, les serveurs, l’historique, les bascules et les notifications. L’API `/api/v1/status` expose `public_ipv4`, `public_ipv6` et `ip_mode` (`ipv4`, `ipv6` ou `dual`). Les valeurs absentes sont nulles.
+
 ## Compatibilité
 
 | Élément | Support |

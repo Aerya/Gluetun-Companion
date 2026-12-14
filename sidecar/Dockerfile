@@ -30,7 +30,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py .
+COPY app.py public_ips.py ./
 
 EXPOSE 8766
 CMD ["gunicorn", "--bind", "0.0.0.0:8766", "--timeout", "300", "--workers", "1", "app:app"]

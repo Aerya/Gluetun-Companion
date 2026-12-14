@@ -34,7 +34,7 @@ from .caching import cache
 from .gluetun import (
     FILTER_VARS, FILTER_LABELS,
     get_current_filters, get_active_server, get_active_server_info, format_filters,
-    get_public_ip, get_public_ips, probe_diagnostic, switch_server,
+    get_public_ip, get_public_ips, ip_mode, probe_diagnostic, switch_server,
     wireguard_config_file_state, WG_CONFIG_PRESENT, WG_CONFIG_UNKNOWN,
     apply_dns_filtering,
     wait_for_vpn, restart_network_dependents,
@@ -329,9 +329,25 @@ def _server_map_points(db, active_server_name: str = '') -> list[dict]:
     return points
 
 
+def _live_addresses(status, seed, server, host, port, user, password):
+    """Cache only the complementary lookup, never credentials or a failed tunnel."""
+    mode = ip_mode()
+    if status != 'running':
+        cache.delete('public_addresses')
+        return dict(public_ipv4=None, public_ipv6=None, ip_mode=mode)
+    identity = (host, port, server, mode, seed)
+    previous = cache.get('public_addresses')
+    if previous and previous[0] == identity:
+        return previous[1]
+    v4, v6 = get_public_ips(host, port, user, password, mode=mode, seed=seed)
+    result = dict(public_ipv4=v4, public_ipv6=v6, ip_mode=mode)
+    cache.set('public_addresses', (identity, result), timeout=30)
+    return result
+
+
 @cache.cached(timeout=_VPN_SNAPSHOT_TTL, key_prefix=_VPN_SNAPSHOT_KEY)
 def _vpn_snapshot() -> dict:
-    """Current VPN status, public IP and active server — one probe, one lookup.
+    """Current VPN status, public addresses and active server.
 
     Fixed key rather than @cache.memoize, so the proxy password never lands in
     a cache key.
@@ -345,10 +361,13 @@ def _vpn_snapshot() -> dict:
         cfg['GLUETUN_HOST'], cfg['GLUETUN_PROXY_PORT'], px_user, px_pass,
     )
     active = get_active_server_info(container)
+    ips = _live_addresses(vpn_status, public_ip, active['name'], cfg['GLUETUN_HOST'],
+                          cfg['GLUETUN_PROXY_PORT'], px_user, px_pass)
     return {
+        **ips,
         'vpn_status':     vpn_status,
         'probe_reason':   probe_reason,
-        'public_ip':      public_ip,
+        'public_ip':      ips['public_ipv4'] or ips['public_ipv6'],
         'current_server': active['name'] or format_filters(get_current_filters(container)),
         'current_server_source':   active['source'],
         'current_server_verified': active['verified'],
@@ -358,6 +377,7 @@ def _vpn_snapshot() -> dict:
 def _invalidate_vpn_snapshot() -> None:
     """Drop the cached snapshot so the next poll reflects a just-made change."""
     cache.delete(_VPN_SNAPSHOT_KEY)
+    cache.delete('public_addresses')
 
 
 def _benchmark_progress() -> dict:
@@ -826,7 +846,8 @@ def dashboard():
         traffic_units=_traffic_units(),
         vpn_status=vpn_status,
         probe_reason=probe_reason,
-        public_ip=public_ip,
+        **_live_addresses(vpn_status, public_ip, active_server_name, proxy_host,
+                          proxy_port, px_user, px_pass),
         current_server=current_server,
         active_server_name=active_server_name,
         active_server_verified=active_server_verified,
@@ -898,8 +919,8 @@ _SERVERS_SORT = {
     'name_desc':      's.name DESC',
     'type_asc':       's.filter_type ASC,  s.name ASC',
     'type_desc':      's.filter_type DESC, s.name ASC',
-    'ip_asc':         'last_ipv4 ASC  NULLS LAST, s.name',
-    'ip_desc':        'last_ipv4 DESC NULLS LAST, s.name',
+    'ip_asc':         'COALESCE(last_ipv4, last_ipv6) ASC  NULLS LAST, s.name',
+    'ip_desc':        'COALESCE(last_ipv4, last_ipv6) DESC NULLS LAST, s.name',
     'avg_dl_desc':    'avg_dl  DESC NULLS LAST, s.name',
     'avg_dl_asc':     'avg_dl  ASC  NULLS LAST, s.name',
     'avg_ul_desc':    'avg_ul  DESC NULLS LAST, s.name',
@@ -1076,9 +1097,9 @@ def servers():
                 COUNT(st.id)                                                       AS total_tests,
                 SUM(CASE WHEN st.success=1 THEN 1 ELSE 0 END)                     AS ok_tests,
                 (SELECT public_ip   FROM speed_tests
-                 WHERE server_name=s.name AND success=1 ORDER BY tested_at DESC LIMIT 1) AS last_ipv4,
+                 WHERE server_name=s.name AND success=1 ORDER BY tested_at DESC, id DESC LIMIT 1) AS last_ipv4,
                 (SELECT public_ipv6 FROM speed_tests
-                 WHERE server_name=s.name AND success=1 ORDER BY tested_at DESC LIMIT 1) AS last_ipv6,
+                 WHERE server_name=s.name AND success=1 ORDER BY tested_at DESC, id DESC LIMIT 1) AS last_ipv6,
                 av.load  AS airvpn_load,
                 av.users AS airvpn_users,
                 av.bw_mbps AS airvpn_bw,
@@ -1811,8 +1832,8 @@ _SORT_COLS = {
     'ul_asc':         'upload_mbps   ASC  NULLS LAST',
     'latency_asc':    'latency_ms    ASC  NULLS LAST',
     'latency_desc':   'latency_ms    DESC NULLS LAST',
-    'ip_asc':         'public_ip     ASC  NULLS LAST',
-    'ip_desc':        'public_ip     DESC NULLS LAST',
+    'ip_asc':         'COALESCE(public_ip, public_ipv6) ASC  NULLS LAST',
+    'ip_desc':        'COALESCE(public_ip, public_ipv6) DESC NULLS LAST',
     'jitter_asc':     'jitter_ms     ASC  NULLS LAST',
     'jitter_desc':    'jitter_ms     DESC NULLS LAST',
     'loss_asc':       'packet_loss_pct ASC  NULLS LAST',
@@ -2200,6 +2221,10 @@ def settings():
             flash_t('flash_settings_saved', 'success')
 
         elif action == 'save_vpn':
+            from sidecar.public_ips import MODES
+            if request.form.get('public_ip_mode') in MODES:
+                set_setting('public_ip_mode', request.form['public_ip_mode'])
+                _invalidate_vpn_snapshot()
             set_setting('connection_wait_seconds', request.form.get('wait_secs', '45'))
             set_setting('speedtest_retries',       request.form.get('speedtest_retries', '2'))
             set_setting('server_timeout_secs',     request.form.get('server_timeout_secs', '300'))
@@ -2299,6 +2324,7 @@ def settings():
             flash_t('flash_credentials_saved', 'success')
 
         elif action == 'proxy_credentials':
+            _invalidate_vpn_snapshot()
             set_setting('proxy_username', request.form.get('proxy_username', '').strip())
             set_setting('proxy_password', request.form.get('proxy_password', ''))
             flash_t('flash_proxy_saved', 'success')
@@ -2679,6 +2705,7 @@ def settings():
         'schedule_time':         get_setting('benchmark_schedule_time', '03:00'),
         'auto_benchmark':        get_setting('auto_benchmark', '1'),
         'auto_sw':               get_setting('auto_switch', '1'),
+        'public_ip_mode':        ip_mode(),
         'wait_secs':             get_setting('connection_wait_seconds', '45'),
         'username':              get_setting('admin_username', 'admin'),
         'proxy_username':        get_setting('proxy_username', ''),
@@ -4337,6 +4364,9 @@ def api_status():
         'vpn_status':             snapshot['vpn_status'],
         'probe_reason':           snapshot.get('probe_reason', ''),
         'public_ip':              snapshot['public_ip'],
+        'public_ipv4':            snapshot.get('public_ipv4'),
+        'public_ipv6':            snapshot.get('public_ipv6'),
+        'ip_mode':                snapshot.get('ip_mode', 'dual'),
         'current_server':         snapshot['current_server'],
         'current_server_verified': snapshot.get('current_server_verified', False),
         'benchmark_running':       progress['running'],

@@ -2,6 +2,7 @@
 {% block title %}{{ t.nav_switches }} - Gluetun Companion{% endblock %}
 
 {% block content %}
+{% from '_addresses.html' import pair %}
 <style>
   .ops-header {
     display: grid;
@@ -241,15 +242,11 @@
           <td>
             {% set _has_ip = s.from_ipv4 or s.from_ipv6 or s.to_ipv4 or s.to_ipv6 %}
             {% if _has_ip %}
-              <small class="font-monospace text-muted" style="line-height:1.3">
-                {% if s.from_ipv4 or s.from_ipv6 %}
-                  <div>{{ s.from_ipv4 or s.from_ipv6 }}</div>
-                  {% if s.from_ipv4 and s.from_ipv6 %}<div style="font-size:.68rem">{{ s.from_ipv6 }}</div>{% endif %}
-                  <div style="font-size:.65rem;color:var(--bs-secondary-color)">↓</div>
-                {% endif %}
-                <div>{{ s.to_ipv4 or '—' }}</div>
-                {% if s.to_ipv6 %}<div style="font-size:.68rem">{{ s.to_ipv6 }}</div>{% endif %}
-              </small>
+              {% if s.from_ipv4 or s.from_ipv6 %}
+                {{ pair(s.from_ipv4, s.from_ipv6) }}
+                <div class="text-muted">↓</div>
+              {% endif %}
+              {{ pair(s.to_ipv4, s.to_ipv6) }}
             {% else %}<span class="text-muted">-</span>{% endif %}
           </td>
           <td>{{ (s.connect_secs | int|string ~ ' s') if s.connect_secs else '-' }}</td>
@@ -258,12 +255,12 @@
               <span class="reason-chip"><i class="bi bi-magic text-info"></i>{{ t.sw_reason_auto }}</span>
             {% elif s.reason == 'manual' %}
               <span class="reason-chip"><i class="bi bi-hand-index text-warning"></i>{{ t.sw_reason_manual }}</span>
-            {% elif s.reason.startswith('pool_rotation:') and s.reason.endswith(':manual') %}
+            {% elif s.reason and s.reason.startswith('pool_rotation:') and s.reason.endswith(':manual') %}
               <span class="reason-chip"><i class="bi bi-shuffle text-warning"></i>{{ t.sw_reason_pool_manual }}</span>
-            {% elif s.reason.startswith('pool_rotation:') %}
+            {% elif s.reason and s.reason.startswith('pool_rotation:') %}
               <span class="reason-chip"><i class="bi bi-shuffle text-info"></i>{{ t.sw_reason_pool_auto }}</span>
             {% else %}
-              <span class="reason-chip">{{ s.reason }}</span>
+              <span class="reason-chip">{{ s.reason or "—" }}</span>
             {% endif %}
           </td>
           <td>

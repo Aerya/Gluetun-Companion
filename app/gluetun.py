@@ -23,6 +23,7 @@ from urllib.parse import quote
 
 import docker
 import requests
+from sidecar.public_ips import MODES, measure
 
 from .database import get_setting
 from .docker_exec import run_in_container
@@ -114,13 +115,15 @@ def _proxies(
     password: str | None = None,
 ) -> dict:
     creds = f'{quote(user, safe="")}:{quote(password or "", safe="")}@' if user else ''
+    if ':' in host and not host.startswith('['):
+        host = f'[{host}]'
     proxy = f'http://{creds}{host}:{port}'
     return {'http': proxy, 'https': proxy}
 
 
 def _probe(proxy_host: str, proxy_port: int, user: str | None, password: str | None):
     px = _proxies(proxy_host, proxy_port, user, password)
-    return requests.get(_PROBE_URL, proxies=px, timeout=10)
+    return requests.get(_PROBE_URL, proxies=px, timeout=10, allow_redirects=False)
 
 
 def _container_env(container_name: str) -> dict[str, str]:
@@ -1856,32 +1859,16 @@ def get_public_ip(
     return probe_status(proxy_host, proxy_port, proxy_user, proxy_password)[1]
 
 
-def get_public_ips(
-    proxy_host: str,
-    proxy_port: int,
-    proxy_user: str | None = None,
-    proxy_password: str | None = None,
-) -> tuple[str | None, str | None]:
-    """Return (ipv4, ipv6) by probing Cloudflare's protocol-specific endpoints."""
-    px = _proxies(proxy_host, proxy_port, proxy_user, proxy_password)
-    ipv4: str | None = None
-    ipv6: str | None = None
-    for url, kind in [
-        ('https://www.cloudflare.com/cdn-cgi/trace',  'v4'),
-        ('https://ipv6.cloudflare.com/cdn-cgi/trace', 'v6'),
-    ]:
-        try:
-            resp = requests.get(url, proxies=px, timeout=10)
-            for line in resp.text.splitlines():
-                if line.startswith('ip='):
-                    if kind == 'v4':
-                        ipv4 = line[3:].strip()
-                    else:
-                        ipv6 = line[3:].strip()
-                    break
-        except Exception:
-            pass
-    return ipv4, ipv6
+def ip_mode():
+    value = get_setting('public_ip_mode', 'dual')
+    return value if value in MODES else 'dual'
+
+
+def get_public_ips(proxy_host, proxy_port, proxy_user=None, proxy_password=None,
+                   *, mode=None, seed=None):
+    return measure(mode or ip_mode(), proxies=_proxies(
+        proxy_host, proxy_port, proxy_user, proxy_password
+    ), seed=seed)
 
 
 # ---------------------------------------------------------------------------
@@ -1966,6 +1953,26 @@ def _remove_container(client, name: str, kill_first: bool = False) -> bool:
         return False
 
 
+def _test_clone_ipv6_network(client, attrs):
+    """Prefer the existing primary IPv6 bridge without copying IPs or aliases."""
+    primary = (attrs.get('HostConfig') or {}).get('NetworkMode') or ''
+    if primary in ('host', 'none') or primary.startswith('container:'):
+        return None
+    attached = (attrs.get('NetworkSettings') or {}).get('Networks') or {}
+    for name in dict.fromkeys([primary, *attached]):
+        if not name or name not in attached:
+            continue
+        try:
+            network = client.networks.get(name).attrs
+        except docker.errors.DockerException:
+            logger.warning('Cannot inspect network for IPv6 test clone')
+            continue
+        if (network.get('Driver') == 'bridge' and network.get('EnableIPv6')
+                and not network.get('Internal')):
+            return name
+    return None
+
+
 def create_test_gluetun(
     real_container_name: str,
     filter_type: str,
@@ -2040,6 +2047,7 @@ def create_test_gluetun(
         client.containers.run(
             image=image,
             name=_TEST_GLUETUN_NAME,
+            network=_test_clone_ipv6_network(client, attrs),
             labels={_TEMPORARY_LABEL: _TEST_GLUETUN_NAME},
             environment=env,
             cap_add=cap_add,
@@ -2242,6 +2250,7 @@ def run_sidecar_test(
             'streams':        streams,
             'method':         method,
             'iperf_fallback': iperf_fallback,
+            'ip_mode':        ip_mode(),
         },
         headers=headers,
         timeout=timeout,
