@@ -80,6 +80,17 @@ Update image trust stores and TLS components following the eMudhra incident. Che
   Server changes detected after an external Gluetun recreation or a reconnect are also notified when “Automatic or external switch” is enabled. The message distinguishes these events from Companion switches; the first observation and switches already recorded do not generate an additional notification.
 - Unraid/DockerMan support.
 
+### Prioritizing stability
+
+Choose the switching profile in Settings. Balanced remains the default. At 90% its slider applies 90% of the computed download penalty. Historical ranking now includes that penalty. Dots summarize all history, rankings use the scoring window and automatic switching evaluates current cycle candidates.
+
+- **Stability First** assigns 40% to probe failures, 35% to jitter, 15% to involuntary reconnects and 10% to download speed.
+- **Custom** normalizes weights for these four metrics plus upload and latency. For both profiles a metric earns half credit at 100 Mbps, 50 ms latency, 15 ms jitter, 1% failures or one reconnect. These profiles replace the penalty and download history sliders.
+
+Both profiles support inclusive jitter and failure limits. Leave blank to disable a limit. Enter 0 to require zero failures. The sidecar measures failed TCP connections as a proxy for network loss. Missing required measurements or exceeded limits exclude a server. With no eligible candidate, the benchmark skips switching. Scheduled rotations, emergency failover and manual switches remain independent.
+
+The dashboard shows what’s new once per browser in the selected interface language. Click the megaphone to reopen it. If local storage is blocked, use this button to open it manually.
+
 ## Compatibility
 
 | Item | Support |

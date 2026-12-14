@@ -28,7 +28,8 @@ from .database import (
 )
 from .wg_providers import WG_PROVIDERS, get_all_providers, get_fields, get_secret_field_keys
 from .crypto import encrypt as crypto_encrypt, decrypt as crypto_decrypt, mask as crypto_mask
-from .profiles import PROFILES, score_servers as _score_servers, score_servers_detail as _score_servers_detail
+from .profiles import history_options, parse_policy, read_policy
+from .profiles import PROFILES, score_servers_detail as _score_servers_detail
 from .caching import cache
 from .gluetun import (
     FILTER_VARS, FILTER_LABELS,
@@ -1189,17 +1190,14 @@ def servers():
 
     _rows_scoring = [_make_scoring_row(r) for r in rows]
 
-    profile_scores, profile_scores_detail = _score_servers_detail(_rows_scoring, active_profile, _score_stability)
+    opts = history_options()
+    profile_scores, profile_scores_detail = _score_servers_detail(_rows_scoring, active_profile, _score_stability, **opts)
     profile_best   = max(profile_scores, key=profile_scores.get) if profile_scores else None
-    profile_bests = {}
-    for profile_key in PROFILES:
-        _scores = _score_servers(_rows_scoring, profile_key, _score_stability)
-        profile_bests[profile_key] = max(_scores, key=_scores.get) if _scores else None
-
-    # Detect whether all profiles converge to the same best server (= data-limited situation:
-    # only download speed is available, so every profile picks the download champion).
-    _unique_bests = {v for v in profile_bests.values() if v}
-    profile_scores_limited = len(_unique_bests) <= 1 and bool(_unique_bests)
+    # Agreement among profiles is not evidence that measurements are missing.
+    profile_scores_limited = bool(rows) and not any(
+        _score_stability.get(r['name'], {}).get('n') or r.get('avg_ul')
+        or r.get('avg_lat') or r.get('avg_dl_single') for r in _rows_scoring
+    )
 
     # Strip internal scoring keys before passing rows to the template
     for r in rows:
@@ -1223,7 +1221,8 @@ def servers():
         top_n = 0
     if top_n:
         def _top_n_key(r: dict) -> float:
-            return float(profile_scores.get(r['name']) or r.get('avg_dl') or 0)
+            return profile_scores[r['name']]
+        rows = [r for r in rows if r['name'] in profile_scores]
         top_names = {r['name'] for r in sorted(rows, key=_top_n_key, reverse=True)[:top_n]}
         rows = [r for r in rows if r['name'] in top_names]
 
@@ -1293,7 +1292,6 @@ def servers():
         profile_scores=profile_scores,
         profile_scores_detail=profile_scores_detail,
         profile_best=profile_best,
-        profile_bests=profile_bests,
         profile_scores_limited=profile_scores_limited,
         adaptive_stats=get_hourly_benchmark_stats(),
         scoring_window_days=_score_window or 0,
@@ -2224,6 +2222,17 @@ def settings():
             flash_t('flash_settings_saved', 'success')
 
         elif action == 'save_switch':
+            if 'weight_dl' in request.form:
+                try:
+                    policy = parse_policy({
+                        k: request.form.get('weight_' + k, '') for k in parse_policy({})
+                    })
+                except ValueError:
+                    if wants_json:
+                        return jsonify(ok=False, category='danger', message=get_t()['policy_invalid']), 400
+                    flash_t('policy_invalid', 'danger')
+                    return redirect(url_for('main.settings'))
+                set_setting('score_policy', json.dumps(policy))
             set_setting('auto_switch',   '1' if request.form.get('auto_switch') else '0')
             try:
                 wsp = float(request.form.get('weighted_score_current_pct', '65'))
@@ -2743,6 +2752,7 @@ def settings():
         'outlier_detection':            get_setting('outlier_detection', '1'),
         'weighted_score_current_pct':   get_setting('weighted_score_current_pct', '65'),
         'stability_weight':             get_setting('stability_weight', '30'),
+        'score_policy':                 read_policy(),
         'active_profile':               get_setting('active_profile', 'balanced'),
         'single_stream_test':           get_setting('single_stream_test', '0'),
         'api_token':                    get_setting('api_token', ''),
@@ -3265,7 +3275,7 @@ def metrics():
     _active_profile = get_setting('active_profile', 'balanced')
     try:
         from .profiles import score_servers as _score_srv
-        _profile_scores = _score_srv(server_rows, _active_profile, stab_map)
+        _profile_scores = _score_srv(server_rows, _active_profile, stab_map, **history_options())
     except Exception:
         pass
 

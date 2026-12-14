@@ -1,12 +1,13 @@
 """
 Usage-profile definitions and per-profile server scoring.
 
-Each profile defines a weight vector over 6 metrics:
+Profiles use weights over these metrics:
   dl       — multi-stream download Mbps  (higher = better)
   ul       — upload Mbps                  (higher = better)
   lat      — latency ms                   (lower  = better)
   jit      — jitter ms                    (lower  = better)
   loss     — packet loss %                (lower  = better)
+  reconnect — involuntary reconnect count (lower = better)
   single   — single-stream download Mbps  (higher = better)
 
 The 'balanced' profile (w_dl=1, others=0) reproduces the existing
@@ -28,6 +29,20 @@ PROFILES: dict[str, dict] = {
         'hint_fr':    'Sélection basée sur le score pondéré existant (débit + historique + stabilité)',
         'hint_en':    'Selection based on the existing weighted score (speed + history + stability)',
         'weights':    {'dl': 1.0, 'ul': 0.0, 'lat': 0.0, 'jit': 0.0, 'loss': 0.0, 'single': 0.0},
+        'use_single': False,
+    },
+    'stability': {
+        'label_fr': 'Stabilité prioritaire', 'label_en': 'Stability First',
+        'hint_fr': '40 % échecs, 35 % gigue, 15 % reconnexions, 10 % débit descendant.',
+        'hint_en': '40% failures, 35% jitter, 15% reconnects, 10% download.',
+        'weights': dict(dl=10, ul=0, lat=0, jit=35, loss=40, reconnect=15),
+        'use_single': False,
+    },
+    'custom': {
+        'label_fr': 'Personnalisé', 'label_en': 'Custom',
+        'hint_fr': 'Les poids sont ramenés à 100 % automatiquement.',
+        'hint_en': 'Weights are automatically normalized to 100%.',
+        'weights': dict(dl=10, ul=0, lat=0, jit=35, loss=40, reconnect=15),
         'use_single': False,
     },
     'gaming': {
@@ -97,7 +112,7 @@ def _pnorm(vals: dict[str, 'float | None'], invert: bool = False) -> dict[str, f
         normed = {k: 1.0 for k in known}
     else:
         normed = {k: (v - mn) / (mx - mn) for k, v in known.items()}
-    if invert:
+    if invert and mx != mn:
         normed = {k: 1.0 - n for k, n in normed.items()}
     result = {k: 0.5 for k in vals}   # neutral score for unmeasured servers
     result.update(normed)
@@ -114,192 +129,130 @@ def _row_get(row, key: str, default=None):
         return default
 
 
-def score_servers(
-    rows,
-    profile_key: str,
-    stability: dict[str, dict],
-) -> dict[str, float]:
-    """Compute a profile score ∈ [0, 1] for each server using historical averages.
+DIRECT = ('stability', 'custom')
 
-    *rows* must expose: name, avg_dl, avg_ul, avg_lat, avg_dl_single (may be None).
-    *stability* is from database.get_stability_all().
 
-    Returns {server_name: score}.
+def parse_policy(data):
+    """Validate form or stored JSON. A blank cap disables it, zero is strict."""
+    policy = {}
+    for key, default in PROFILES['custom']['weights'].items():
+        value = int(data.get(key, default))
+        if not 0 <= value <= 100:
+            raise ValueError(key)
+        policy[key] = value
+    if not sum(policy.values()):
+        raise ValueError('weights')
+    for key, maximum in [('max_jit', 60000), ('max_loss', 100)]:
+        raw = data.get(key)
+        value = None if raw in (None, '') else float(raw)
+        if value is not None and not 0 <= value <= maximum:
+            raise ValueError(key)
+        policy[key] = value
+    return policy
+
+
+def read_policy():
+    import json
+    from .database import get_setting
+    return parse_policy(json.loads(get_setting('score_policy', '{}')))
+
+
+def history_options():
+    from .database import get_setting, get_docker_event_counts
+    return dict(policy=read_policy(),
+                reconnects=get_docker_event_counts(days=int(get_setting('db_retention_days', '30'))),
+                penalty=float(get_setting('stability_weight', '30')))
+
+
+def stability_factor(jitter_ms, packet_loss_pct, reconnect_count, stability_weight):
+    """Shared historical and live download penalty for legacy profiles."""
+    jitter = min((jitter_ms or 0) / 1000, .15)
+    loss = min(max(packet_loss_pct or 0, 0) / 40, .25)
+    reconnect = min(reconnect_count * .10, .30)
+    raw = (1 - jitter) * (1 - loss) * (1 - reconnect)
+    return 1 - max(0, min(stability_weight, 100)) / 100 * (1 - raw)
+
+
+def score_servers(rows, profile_key, stability, **options):
+    return score_servers_detail(rows, profile_key, stability, **options)[0]
+
+
+def score_servers_detail(rows, profile_key, stability, *, policy=None, reconnects=None,
+                         penalty=30, weighted=None):
+    """Use one scorer for historical averages and cycle measurements.
+
+    Only eligible names enter scores. Details retain the reason for each exclusion.
+    Live legacy downloads already include history, confidence and penalties.
     """
     profile = PROFILES.get(profile_key, PROFILES['balanced'])
-    w = profile['weights']
+    policy = policy or parse_policy({})
+    weights = profile['weights']
+    if profile_key == 'custom':
+        weights = {key: policy[key] for key in weights}
+    direct = profile_key in DIRECT
+    raw = {}
+    reasons = {}
+    for row in rows:
+        name = row['name']
+        st = stability.get(name) or {}
+        values = dict(dl=float(row['avg_dl'] or 0), ul=float(row['avg_ul'] or 0),
+                      single=float(_row_get(row, 'avg_dl_single') or 0),
+                      lat=_opt(row['avg_lat']), jit=_opt(st.get('avg_jitter')),
+                      loss=_opt(st.get('avg_loss')), reconnect=(reconnects or {}).get(name, 0))
+        raw[name] = values
+        if direct:
+            if weights['lat'] and values['lat'] is None:
+                reasons[name] = 'missing_lat'
+            if weights['ul'] and row['avg_ul'] is None:
+                reasons[name] = 'missing_ul'
+            for key in ('jit', 'loss'):
+                cap = policy['max_' + key]
+                if values[key] is None and (weights[key] or cap is not None):
+                    reasons[name] = 'missing_' + key
+                    break
+                if cap is not None and values[key] > cap:
+                    reasons[name] = 'max_' + key
+                    break
+            if values['dl'] <= 0:
+                reasons[name] = 'missing_dl'
 
-    names = [r['name'] for r in rows]
-    if not names:
-        return {}
+    normalized = {}
+    for key, weight in weights.items():
+        if not weight:
+            continue
+        column = {n: v[key] for n, v in raw.items() if n not in reasons}
+        if key == 'dl' and not direct:
+            column = weighted if weighted is not None else {
+                n: v['dl'] * stability_factor(v['jit'], v['loss'], v['reconnect'], penalty)
+                for n, v in raw.items()
+            }
+        if direct:
+            # Fixed scales prevent an outlier or a different shortlist changing a score.
+            scale = dict(dl=100, ul=100, lat=50, jit=15, loss=1, reconnect=1)[key]
+            normalized[key] = {
+                n: (0 if v is None else
+                    (v if key in ('dl', 'ul') else scale) / (scale + max(0, v)))
+                for n, v in column.items()
+            }
+        else:
+            normalized[key] = _pnorm(column, invert=key in ('lat', 'jit', 'loss'))
 
-    # dl/ul/single: 0.0 when NULL means "never tested" → legitimate worst score
-    raw_dl     = {r['name']: float(r['avg_dl']              or 0.0) for r in rows}
-    raw_ul     = {r['name']: float(r['avg_ul']              or 0.0) for r in rows}
-    raw_single = {r['name']: float(_row_get(r, 'avg_dl_single') or 0.0) for r in rows}
-    # lat/jit/loss: None when NULL means "no measurement" → neutral 0.5 via _pnorm
-    # (0ms latency / 0ms jitter / 0% loss are impossible to fake; defaulting to 0.0
-    #  would make unmeasured servers appear as the best, skewing all profile scores)
-    raw_lat    = {r['name']: _opt(r['avg_lat'])                                       for r in rows}
-    raw_jit    = {r['name']: _opt((stability.get(r['name']) or {}).get('avg_jitter')) for r in rows}
-    raw_loss   = {r['name']: _opt((stability.get(r['name']) or {}).get('avg_loss'))   for r in rows}
-
-    n_dl     = _pnorm(raw_dl)
-    n_ul     = _pnorm(raw_ul)
-    n_lat    = _pnorm(raw_lat,  invert=True)
-    n_jit    = _pnorm(raw_jit,  invert=True)
-    n_loss   = _pnorm(raw_loss, invert=True)
-    n_single = _pnorm(raw_single)
-
-    total_w = sum(w.values())
-    if total_w == 0:
-        return {name: 0.0 for name in names}
-
-    scores: dict[str, float] = {}
-    for name in names:
-        score = (
-            w['dl']     * n_dl    .get(name, 0.0)
-            + w['ul']     * n_ul    .get(name, 0.0)
-            + w['lat']    * n_lat   .get(name, 0.0)
-            + w['jit']    * n_jit   .get(name, 0.0)
-            + w['loss']   * n_loss  .get(name, 0.0)
-            + w['single'] * n_single.get(name, 0.0)
-        ) / total_w
+    scores, details = {}, {}
+    for name, values in raw.items():
+        if name in reasons:
+            details[name] = {'reason': reasons[name]}
+            continue
+        components = {k: col[name] for k, col in normalized.items()}
+        score = sum(weights[k] * v for k, v in components.items()) / sum(weights.values())
         scores[name] = round(score, 4)
-    return scores
-
-
-def score_servers_detail(
-    rows,
-    profile_key: str,
-    stability: dict[str, dict],
-) -> tuple[dict[str, float], dict[str, dict]]:
-    """Like score_servers() but also returns the per-component breakdown.
-
-    Returns (scores, details) where:
-      scores  = {name: float}          — same output as score_servers()
-      details = {name: {
-          'score':      int  (0–100),
-          'components': {'dl', 'ul', 'lat', 'jit', 'loss'}  — normalised 0–100
-          'raws':       {'dl', 'ul', 'lat', 'jit', 'loss'}  — raw measured values
-          'weights':    profile weight vector
-      }}
-    """
-    profile = PROFILES.get(profile_key, PROFILES['balanced'])
-    w = profile['weights']
-
-    names = [r['name'] for r in rows]
-    if not names:
-        return {}, {}
-
-    raw_dl     = {r['name']: float(r['avg_dl']              or 0.0) for r in rows}
-    raw_ul     = {r['name']: float(r['avg_ul']              or 0.0) for r in rows}
-    raw_single = {r['name']: float(_row_get(r, 'avg_dl_single') or 0.0) for r in rows}
-    raw_lat    = {r['name']: _opt(r['avg_lat'])                         for r in rows}
-    raw_jit    = {r['name']: _opt((stability.get(r['name']) or {}).get('avg_jitter')) for r in rows}
-    raw_loss   = {r['name']: _opt((stability.get(r['name']) or {}).get('avg_loss'))   for r in rows}
-
-    n_dl     = _pnorm(raw_dl)
-    n_ul     = _pnorm(raw_ul)
-    n_lat    = _pnorm(raw_lat,    invert=True)
-    n_jit    = _pnorm(raw_jit,    invert=True)
-    n_loss   = _pnorm(raw_loss,   invert=True)
-    n_single = _pnorm(raw_single)
-
-    total_w = sum(w.values()) or 1.0
-
-    scores:  dict[str, float] = {}
-    details: dict[str, dict]  = {}
-
-    for name in names:
-        c_dl   = n_dl.get(name, 0.0)
-        c_ul   = n_ul.get(name, 0.0)
-        c_lat  = n_lat.get(name, 0.0)
-        c_jit  = n_jit.get(name, 0.0)
-        c_loss = n_loss.get(name, 0.0)
-        c_sg   = n_single.get(name, 0.0)
-
-        score = (
-            w['dl']     * c_dl
-            + w['ul']   * c_ul
-            + w['lat']  * c_lat
-            + w['jit']  * c_jit
-            + w['loss'] * c_loss
-            + w['single'] * c_sg
-        ) / total_w
-
-        scores[name] = round(score, 4)
-        details[name] = {
-            'score': round(score * 100),
-            'components': {
-                'dl':   round(c_dl   * 100),
-                'ul':   round(c_ul   * 100),
-                'lat':  round(c_lat  * 100),
-                'jit':  round(c_jit  * 100),
-                'loss': round(c_loss * 100),
-            },
-            'raws': {
-                'dl':   raw_dl.get(name),
-                'ul':   raw_ul.get(name),
-                'lat':  raw_lat.get(name),
-                'jit':  raw_jit.get(name),
-                'loss': raw_loss.get(name),
-            },
-            'weights': {k: v for k, v in w.items()},
-        }
-
+        details[name] = dict(score=round(score * 100), raws=values, weights=weights,
+                             components={k: round(v * 100) for k, v in components.items()})
     return scores, details
 
 
-def score_results(
-    results: list[dict],
-    profile_key: str,
-    weighted_scores: dict[str, float],
-) -> dict[str, float]:
-    """Compute a profile score for each result dict from the current benchmark cycle.
-
-    *results* items must have: server, dl, ul, lat, jitter_ms, packet_loss_pct,
-    and optionally dl_single.
-
-    *weighted_scores* is {server_name: _weighted_score_value} (acts as the 'dl'
-    axis — preserves existing ordering for the 'balanced' profile).
-
-    Returns {server_name: combined_score}.
-    """
-    profile = PROFILES.get(profile_key, PROFILES['balanced'])
-    w = profile['weights']
-
-    names = [r['server'] for r in results]
-    if not names:
-        return {}
-
-    raw_ws     = weighted_scores
-    raw_ul     = {r['server']: float(r.get('ul')     or 0.0) for r in results}
-    raw_single = {r['server']: float(r.get('dl_single') or 0.0) for r in results}
-    raw_lat    = {r['server']: _opt(r.get('lat'))             for r in results}
-    raw_jit    = {r['server']: _opt(r.get('jitter_ms'))       for r in results}
-    raw_loss   = {r['server']: _opt(r.get('packet_loss_pct')) for r in results}
-
-    n_dl     = _pnorm(raw_ws)
-    n_ul     = _pnorm(raw_ul)
-    n_lat    = _pnorm(raw_lat,  invert=True)
-    n_jit    = _pnorm(raw_jit,  invert=True)
-    n_loss   = _pnorm(raw_loss, invert=True)
-    n_single = _pnorm(raw_single)
-
-    total_w = sum(w.values())
-    if total_w == 0:
-        return {name: 0.0 for name in names}
-
-    scores: dict[str, float] = {}
-    for name in names:
-        score = (
-            w['dl']     * n_dl    .get(name, 0.0)
-            + w['ul']     * n_ul    .get(name, 0.0)
-            + w['lat']    * n_lat   .get(name, 0.0)
-            + w['jit']    * n_jit   .get(name, 0.0)
-            + w['loss']   * n_loss  .get(name, 0.0)
-            + w['single'] * n_single.get(name, 0.0)
-        ) / total_w
-        scores[name] = round(score, 4)
-    return scores
+def score_results(results, profile_key, weighted_scores, **options):
+    rows = [dict(name=r['server'], avg_dl=r['dl'], avg_ul=r.get('ul'),
+                 avg_lat=r.get('lat'), avg_dl_single=r.get('dl_single')) for r in results]
+    stability = {r['server']: dict(avg_jitter=r.get('jitter_ms'),
+                                   avg_loss=r.get('packet_loss_pct')) for r in results}
+    return score_servers(rows, profile_key, stability, weighted=weighted_scores, **options)

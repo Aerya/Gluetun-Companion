@@ -186,23 +186,10 @@ def _weighted_score(
         hist = sum(w * r['download_mbps'] for w, r in zip(weights, rows)) / sum(weights)
         base = w_cur * current_dl + w_hist * hist
 
-    # ── Raw per-factor penalties (None → no data → no penalty) ──────────────
-    j_raw = (max(0.85, 1.0 - min(jitter_ms       / 1000.0, 0.15))
-             if jitter_ms is not None else 1.0)
-    l_raw = (max(0.75, 1.0 - min(packet_loss_pct / 40.0,   0.25))
-             if (packet_loss_pct is not None and packet_loss_pct > 0) else 1.0)
-    r_raw = (max(0.70, 1.0 - reconnect_count * 0.10)
-             if reconnect_count > 0 else 1.0)
-
-    # ── Combined raw stability multiplier ────────────────────────────────────
-    raw_stability = j_raw * l_raw * r_raw          # e.g. 0.85 × 0.80 × 0.80 ≈ 0.54
-
-    # ── Scale by stability_weight ─────────────────────────────────────────────
-    # stab_w=0 → effective=1.0 (no penalty); stab_w=1 → effective=raw_stability
-    stab_w = max(0.0, min(stability_weight, 100.0)) / 100.0
-    effective_stab = 1.0 - stab_w * (1.0 - raw_stability)
-
-    return base * confidence_factor * effective_stab
+    from .profiles import stability_factor
+    return base * confidence_factor * stability_factor(
+        jitter_ms, packet_loss_pct, reconnect_count, stability_weight,
+    )
 
 
 def _build_server_profile_map(servers):
@@ -213,7 +200,7 @@ def _build_server_profile_map(servers):
     }
 
 
-def _best_result_for_active_profile(results: list[dict]) -> tuple[dict | None, dict[str, float]]:
+def _best_result_for_active_profile(results: list[dict], profile=None) -> tuple[dict | None, dict[str, float]]:
     """Rank successful benchmark results even when auto-switch is disabled."""
     if not results:
         return None, {}
@@ -223,30 +210,40 @@ def _best_result_for_active_profile(results: list[dict]) -> tuple[dict | None, d
         get_docker_event_counts,
         get_setting,
     )
-    from .profiles import score_results
+    from .profiles import DIRECT, read_policy, score_results
+    profile = profile or get_setting('active_profile', 'balanced')
 
-    current_pct = float(get_setting('weighted_score_current_pct', '65'))
-    stability_weight = float(get_setting('stability_weight', '30'))
     retention_days = int(get_setting('db_retention_days', '30'))
-    confidence = compute_confidence_all()
     reconnects = get_docker_event_counts(days=retention_days)
-    confidence_factors = {'HIGH': 1.0, 'MEDIUM': 0.95, 'LOW': 0.85}
-    with get_db() as db:
-        weighted = {
-            result['server']: _weighted_score(
-                result['server'], result['dl'], db, current_pct,
-                confidence_factors.get(
-                    confidence.get(result['server'], {}).get('level', 'MEDIUM'), 0.95
-                ),
-                jitter_ms=result.get('jitter_ms'),
-                packet_loss_pct=result.get('packet_loss_pct'),
-                reconnect_count=reconnects.get(result['server'], 0),
-                stability_weight=stability_weight,
-            )
-            for result in results
-        }
-    scores = score_results(results, get_setting('active_profile', 'balanced'), weighted)
-    return max(results, key=lambda item: scores.get(item['server'], 0.0)), scores
+    weighted = {}
+    if profile not in DIRECT:
+        current_pct = float(get_setting('weighted_score_current_pct', '65'))
+        stability_weight = float(get_setting('stability_weight', '30'))
+        confidence = compute_confidence_all()
+        confidence_factors = {'HIGH': 1.0, 'MEDIUM': 0.95, 'LOW': 0.85}
+        with get_db() as db:
+            weighted = {
+                result['server']: _weighted_score(
+                    result['server'], result['dl'], db, current_pct,
+                    confidence_factors.get(
+                        confidence.get(result['server'], {}).get('level', 'MEDIUM'), 0.95
+                    ),
+                    jitter_ms=result.get('jitter_ms'),
+                    packet_loss_pct=result.get('packet_loss_pct'),
+                    reconnect_count=reconnects.get(result['server'], 0),
+                    stability_weight=stability_weight,
+                )
+                for result in results
+            }
+    options = dict(policy=read_policy(), reconnects=reconnects) if profile in DIRECT else {}
+    scores = score_results(results, profile, weighted, **options)
+    eligible = [r for r in results if r['server'] in scores]
+    for r in results:
+        if r['server'] not in scores:
+            logger.info('Skipped %s under %s: jitter=%s failures=%s limits=%s',
+                        r['server'], profile, r.get('jitter_ms'), r.get('packet_loss_pct'),
+                        options.get('policy'))
+    return max(eligible, key=lambda r: scores[r['server']], default=None), scores
 
 
 # ---------------------------------------------------------------------------
@@ -1186,7 +1183,7 @@ def _apply_benchmark_scope(servers: list, observation: bool = False) -> list:
     """Limit a full benchmark to an explainable, configurable working set."""
     from datetime import datetime, timedelta
     from .database import get_db, get_setting, get_stability_all
-    from .profiles import score_servers
+    from .profiles import score_servers, history_options
 
     mode = get_setting('benchmark_scope_mode', 'smart')
     if (mode != 'smart' and not observation) or not servers:
@@ -1211,7 +1208,7 @@ def _apply_benchmark_scope(servers: list, observation: bool = False) -> list:
     def _score_pick(rows: list[dict], quota: int) -> list[str]:
         if quota <= 0 or not rows:
             return []
-        scores = score_servers(rows, active_profile, get_stability_all())
+        scores = score_servers(rows, active_profile, get_stability_all(), **history_options())
         return [
             name for name, _score in sorted(
                 scores.items(), key=lambda item: item[1], reverse=True
@@ -1907,8 +1904,8 @@ def _do_benchmark(
                     )
 
         if auto_sw and decision_results and tracker_required_for_switch and tracker_checks_enabled and not observation:
-            _before_tracker_filter = len(results)
-            decision_results = [r for r in results if r.get('tracker_ok')]
+            _before_tracker_filter = len(decision_results)
+            decision_results = [r for r in decision_results if r.get('tracker_ok')]
             if decision_results:
                 logger.info(
                     'Tracker eligibility: keeping %d/%d benchmark result(s) for auto-switch',
@@ -1920,7 +1917,7 @@ def _do_benchmark(
                 )
                 _progress_log('progress_autoswitch_skip_trackers')
 
-        # A completed benchmark always has a best result.  Previously this was
+        # Rank even without switching. A strict profile can reject every result.  Previously this was
         # calculated only inside the auto-switch branch, leaving
         # benchmark_cycles.best_server and notifications empty whenever the
         # perfectly valid "measure only" mode (auto_switch=0) was selected.
@@ -1940,40 +1937,15 @@ def _do_benchmark(
                     ranked_scores.get(best_server_name, 0.0),
                 )
 
+        best = None
         if auto_sw and decision_results and not manual_switch_pending():
-            current_pct      = float(get_setting('weighted_score_current_pct', '65'))
-            stability_weight = float(get_setting('stability_weight', '30'))
-            active_profile   = get_setting('active_profile', 'balanced')
-            # Compute per-server metadata once (no N+1 queries)
-            from .database import (
-                compute_confidence_all  as _conf_all,
-                get_docker_event_counts as _event_counts,
-                get_setting             as _gs,
-            )
-            from .profiles import score_results as _score_results
-            _conf_map      = _conf_all()
-            retention_days = int(_gs('db_retention_days', '30'))
-            _reconnect_map = _event_counts(days=retention_days)
-            _CONF_FACTORS  = {'HIGH': 1.0, 'MEDIUM': 0.95, 'LOW': 0.85}
-            # Compute _weighted_score for every result (used as 'dl' axis in profiling)
-            with get_db() as db:
-                _ws_map = {
-                    r['server']: _weighted_score(
-                        r['server'], r['dl'], db, current_pct,
-                        _CONF_FACTORS.get(
-                            _conf_map.get(r['server'], {}).get('level', 'MEDIUM'), 0.95
-                        ),
-                        jitter_ms=r.get('jitter_ms'),
-                        packet_loss_pct=r.get('packet_loss_pct'),
-                        reconnect_count=_reconnect_map.get(r['server'], 0),
-                        stability_weight=stability_weight,
-                    )
-                    for r in decision_results
-                }
-            # Profile-based normalised score → pick best (unconstrained first)
-            _profile_scores = _score_results(decision_results, active_profile, _ws_map)
-            best = max(decision_results, key=lambda r: _profile_scores.get(r['server'], 0.0))
+            active_profile = get_setting('active_profile', 'balanced')
+            best, _profile_scores = _best_result_for_active_profile(decision_results, active_profile)
+            decision_results = [r for r in decision_results if r['server'] in _profile_scores]
+            if best is None:
+                logger.warning('No eligible server under %s, skipping auto-switch', active_profile)
 
+        if best is not None and not manual_switch_pending():
             # ── WireGuard rotation policy ─────────────────────────────────────
             # Applied only when multiple VPN profiles are configured.
             _wg_rotation_mode = get_setting('wg_rotation_mode', 'none')

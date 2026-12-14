@@ -1,0 +1,47 @@
+<div class="modal fade" id="whatsNew" tabindex="-1" aria-labelledby="whatsNewTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-5" id="whatsNewTitle">{{ t.news_title }}</h2>
+      </div>
+      <div class="modal-body">
+        <h3 class="fs-6"><i class="bi bi-sliders me-2 text-primary"></i>{{ t.news_score_title }}</h3>
+        <p>{{ t.news_score }}</p>
+        <h3 class="fs-6"><i class="bi bi-shield-check me-2 text-primary"></i>{{ t.news_proxy_title }}</h3>
+        <p class="mb-0">{{ t.news_proxy }}</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-bs-dismiss="modal">{{ t.news_dismiss }}</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  // Change this key together with the translated announcement for each release.
+  const key = 'companion_news_stability_proxy_v1';
+  const notice = document.getElementById('whatsNew');
+  function showOnce() {
+    try {
+      if (localStorage.getItem(key)) return;
+    } catch { return; } // Manual access is still available without storage.
+    // Bootstrap adds .show after the backdrop transition. Check the instance
+    // instead so a WireGuard warning that is still opening gets priority.
+    const active = [...document.querySelectorAll('.modal')].find(el =>
+      el !== notice && (el.classList.contains('show') ||
+        (el.matches('#noticeWgSetupModal, #noticeWgSidecarModal') && bootstrap.Modal.getInstance(el))));
+    if (active) {
+      active.addEventListener('hidden.bs.modal', display, {once: true});
+    } else {
+      display();
+    }
+  }
+  function display() {
+    bootstrap.Modal.getOrCreateInstance(notice).show();
+  }
+  notice.addEventListener('shown.bs.modal', () => {
+    try { localStorage.setItem(key, '1'); } catch { /* storage disabled */ }
+  });
+  showOnce();
+});
+</script>

@@ -81,6 +81,17 @@ Mise à jour des certificats et des composants TLS des images après l’inciden
   Les changements de serveur détectés après une recréation externe de Gluetun ou une reconnexion sont également notifiés si « Bascule automatique ou externe » est activé. Le message distingue ces événements des bascules Companion ; la première observation et les bascules déjà enregistrées ne produisent pas de notification supplémentaire.
 - support Unraid/DockerMan.
 
+### Privilégier la stabilité
+
+Dans Paramètres, choisissez le profil de bascule. Le profil Équilibré reste actif par défaut. Son curseur à 90 % applique 90 % de la pénalité calculée au débit. Le classement historique tient désormais compte de cette pénalité. La pastille résume tout l’historique, le classement utilise la fenêtre de notation et la bascule évalue les candidats du cycle courant.
+
+- **Stabilité prioritaire** attribue 40 % aux échecs de sonde, 35 % à la gigue, 15 % aux reconnexions involontaires et 10 % au débit descendant.
+- **Personnalisé** répartit les poids entre ces quatre critères, le débit montant et la latence. Les poids sont normalisés. Pour ces deux profils, chaque critère atteint la moitié des points à 100 Mbit/s, 50 ms de latence, 15 ms de gigue, 1 % d’échecs ou une reconnexion. Ils remplacent les réglages de pénalité et de mélange des débits.
+
+Ces deux profils acceptent des plafonds inclusifs de gigue et d’échecs. Laissez vide pour désactiver un plafond. Saisissez 0 pour exiger zéro échec. Le sidecar mesure les tentatives de connexion TCP échouées, une approximation des pertes réseau. Une mesure requise absente ou un plafond dépassé écarte le serveur. Sans candidat admissible, le benchmark ne déclenche aucune bascule. Les rotations programmées, le secours d’urgence et les bascules manuelles restent indépendants.
+
+La fenêtre de nouveautés apparaît une fois par navigateur sur le tableau de bord, dans la langue de l’interface. Cliquez sur le mégaphone pour la relire. Si le stockage local est bloqué, utilisez ce bouton pour l’ouvrir manuellement.
+
 ## Compatibilité
 
 | Élément | Support |
