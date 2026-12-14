@@ -500,7 +500,11 @@ def _test_one_server_sidecar(
         dl_median  = data.get('download_mbps') or 0.0
         ul_median  = data.get('upload_mbps')
         lat_median = data.get('latency_ms')
-        public_ip  = data.get('ip')
+        from sidecar.public_ips import addresses
+        from .gluetun import ip_mode
+        public_ip, public_ipv6 = addresses(
+            ip_mode(), data.get('ipv4'), data.get('ipv6'), data.get('ip')
+        )
         method     = data.get('method', '?')
         iperf_srv  = data.get('iperf_server', '')
 
@@ -574,7 +578,7 @@ def _test_one_server_sidecar(
             download_mbps=dl_median,
             upload_mbps=ul_median,
             latency_ms=lat_median,
-            public_ip=public_ip,
+            public_ip=public_ip, public_ipv6=public_ipv6,
             method='sidecar',
             dl_ookla=dl_ookla,
             ul_ookla=ul_ookla,

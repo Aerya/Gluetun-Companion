@@ -1228,6 +1228,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         'notice_wg_sidecar_close':   'Fermer',
 
         'score_detail_single': 'Monoflux',
+        'ip_mode_label': 'Adresses publiques à vérifier',
+        'ip_mode_help': 'Choisissez les adresses à mesurer pour le statut et les prochains tests. Ce choix ne modifie ni le routage de Gluetun, ni le contrôle de connexion, ni les mesures passées.',
+        'ip_unavailable': 'Indisponible',
+        'news_ip_title': 'Adresses de sortie IPv4 et IPv6',
+        'news_ip': 'Le tableau de bord distingue maintenant les deux adresses du VPN. Dans les paramètres de connexion VPN, choisissez IPv4, IPv6 ou les deux. Les tests isolés utilisent le réseau IPv6 de Gluetun quand il est disponible.',
         'news_title': 'Nouveautés',
         'news_score_title': 'Privilégier la stabilité',
         'news_score': 'Dans les paramètres de bascule, choisissez Stabilité prioritaire ou réglez vos propres poids avec Personnalisé. Vous pouvez limiter la gigue et les échecs de sonde. Si aucun serveur ne respecte vos critères, le benchmark ne déclenche aucune bascule.',
@@ -2594,6 +2599,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         'notice_wg_sidecar_close':   'Close',
 
         'score_detail_single': 'Single-stream',
+        'ip_mode_label': 'Public addresses to check',
+        'ip_mode_help': 'Choose which addresses to measure for status and future tests. Gluetun routing, connectivity checks and previous measurements stay unchanged.',
+        'ip_unavailable': 'Unavailable',
+        'news_ip_title': 'IPv4 and IPv6 exit addresses',
+        'news_ip': 'The dashboard now shows each VPN address separately. Choose IPv4, IPv6 or both in VPN connection settings. Isolated tests use the Gluetun IPv6 network when available.',
         'news_title': "What's new",
         'news_score_title': 'Prioritize stability',
         'news_score': 'In the switching settings, choose Stability First or set your own weights with Custom. You can limit jitter and probe failures. If no server meets your criteria, the benchmark skips switching.',

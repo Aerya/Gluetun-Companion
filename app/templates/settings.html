@@ -1632,6 +1632,15 @@
         </h6>
 
         <div class="mb-3">
+          <label for="public_ip_mode" class="form-label">{{ t.ip_mode_label }}</label>
+          <select class="form-select" name="public_ip_mode" id="public_ip_mode">
+            {% for value, label in [('dual', 'IPv4 + IPv6'), ('ipv4', 'IPv4'), ('ipv6', 'IPv6')] %}
+            <option value="{{ value }}" {{ 'selected' if cfg.public_ip_mode == value }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <div class="form-text">{{ t.ip_mode_help }}</div>
+        </div>
+        <div class="mb-3">
           <label class="form-label">{{ t.set_wait_label }}</label>
           <div class="input-group">
             <input type="number" name="wait_secs" class="form-control"

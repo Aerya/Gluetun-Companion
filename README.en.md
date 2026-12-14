@@ -91,6 +91,16 @@ Both profiles support inclusive jitter and failure limits. Leave blank to disabl
 
 The dashboard shows what’s new once per browser in the selected interface language. Click the megaphone to reopen it. If local storage is blocked, use this button to open it manually.
 
+### Check VPN exit addresses
+
+In **Settings → VPN Connection → Public addresses to check**, choose IPv4, IPv6 or **IPv4 + IPv6** (default). Keep both to detect a missing address family. Select IPv4 on an IPv4-only VPN to avoid unnecessary IPv6 requests. This controls live address reporting and future measurements. It does not force routing or speed test protocols, or rewrite existing history.
+
+The dashboard reuses the connectivity probe address and caches the complementary result for up to 30 seconds. An unavailable address alone does not mean the VPN is down. HTTPS checks try `api.ipify.org` then `ipv4.icanhazip.com` for IPv4, and `ipv6.icanhazip.com` then `api6.ipify.org` for IPv6. Companion always uses the configured proxy. The sidecar uses its test tunnel. Each response is validated before storage.
+
+Update **both Companion and its sidecar**. Isolated IPv6 tests require an IPv6-capable test profile. The clone prefers an existing non-internal IPv6 Docker bridge attached to Gluetun and gets its own address. Without a compatible network or permission to inspect it, Docker uses its default network. In that case the isolated test may lack IPv6 even when the main VPN has it.
+
+Available addresses appear in status, servers, history, switches and notifications. The `/api/v1/status` endpoint returns `public_ipv4`, `public_ipv6` and `ip_mode` (`ipv4`, `ipv6` or `dual`). Missing addresses are null.
+
 ## Compatibility
 
 | Item | Support |

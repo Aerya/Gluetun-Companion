@@ -4,6 +4,7 @@
 {% block title %}{{ t.nav_dashboard }} - Gluetun Companion{% endblock %}
 
 {% block content %}
+{% from '_addresses.html' import pair %}
 <style>
   .method-sidecar { background: #f6c86e; color: #111820; }
   .method-qc { background: #8b5cf6; color: #fff; }
@@ -153,9 +154,14 @@
         {{ t.get('probe_' ~ probe_reason, t.probe_failed) if vpn_status != 'running' else '' }}
       </div>
       {# Always rendered so the 3s poll can reveal/hide it without a page reload. #}
-      <div id="vpnIpRow" class="d-flex align-items-center gap-2 mb-2 {{ '' if public_ip else 'd-none' }}">
-        <i class="bi bi-globe2 text-muted" style="font-size:.85rem"></i>
-        {{ server_flag(current_server) }}{{ server_provider_icon(current_server) | safe }} <code id="vpnPublicIp" style="font-size:.85rem">{{ public_ip or '' }}</code>
+      <div id="vpnIpRow" class="mb-2 {{ 'd-none' if vpn_status != 'running' }}">
+        <i class="bi bi-globe2 me-1"></i>{{ server_flag(current_server) }}{{ server_provider_icon(current_server) | safe }}
+        {% for family, address in [('ipv4', public_ipv4), ('ipv6', public_ipv6)] %}
+        <div id="vpn-{{ family }}" class="small {{ 'd-none' if ip_mode not in ('dual', family) }}">
+          <span class="text-muted me-1">{{ 'IPv4' if family == 'ipv4' else 'IPv6' }}</span>
+          <code class="text-break">{{ address or (t.ip_unavailable if vpn_status == 'running' else '') }}</code>
+        </div>
+        {% endfor %}
       </div>
       <div class="d-flex align-items-center gap-2 mb-1" style="font-size:.8rem;color:var(--muted)">
         <i class="bi bi-list-check"></i>
@@ -843,9 +849,7 @@
           </td>
           <td>{{ ('%.0f ms'|format(r.latency_ms)) if r.latency_ms else '—' }}</td>
           <td>
-            <small class="text-muted font-monospace">{{ r.public_ip or '—' }}
-            {% if r.public_ipv6 %}<br><span style="font-size:.7rem">{{ r.public_ipv6 }}</span>{% endif %}
-            </small>
+            {{ pair(r.public_ip, r.public_ipv6) }}
           </td>
           <td>
             {% if r.jitter_ms is not none %}
@@ -975,12 +979,18 @@ window._onVpnStatus = function (d) {
   const dot     = document.getElementById('vpnStatusDot');
   const label   = document.getElementById('vpnStatusLabel');
   const ipRow   = document.getElementById('vpnIpRow');
-  const ipEl    = document.getElementById('vpnPublicIp');
+
   const offline = document.getElementById('serverOfflineBadge');
   if (dot)     dot.className = 'dot dot-' + (up ? 'running' : 'stopped');
   if (label)   label.textContent = up ? _vpnUpLabel : _vpnDownLabel;
-  if (ipEl && d.public_ip) ipEl.textContent = d.public_ip;
-  if (ipRow)   ipRow.classList.toggle('d-none', !(up && d.public_ip));
+  ipRow.classList.toggle('d-none', !up);
+  for (const family of ['ipv4', 'ipv6']) {
+    const row = document.getElementById('vpn-' + family);
+    const visible = up && (d.ip_mode === 'dual' || d.ip_mode === family);
+    row.classList.toggle('d-none', !visible);
+    row.querySelector('code').textContent = visible
+      ? (d['public_' + family] || {{ t.ip_unavailable | tojson }}) : '';
+  }
   if (offline) offline.classList.toggle('d-none', up);
 };
 

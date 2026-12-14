@@ -52,14 +52,15 @@ def _api_auth(f):
 @_api_auth
 def status():
     """Current VPN status, active server, benchmark state, next scheduled run."""
-    from .gluetun import get_active_server_info, get_current_filters, format_filters, get_vpn_status
+    from .gluetun import get_active_server_info, get_current_filters, format_filters, probe_diagnostic
+    from .routes import _live_addresses
     from .scheduler import get_next_run
     from .dns_path import get_dns_path
 
     filters     = get_current_filters(current_app.config['GLUETUN_CONTAINER'])
     px_user     = get_setting('proxy_username') or None
     px_pass     = get_setting('proxy_password') or None
-    vpn_status  = get_vpn_status(
+    vpn_status, seed, _ = probe_diagnostic(
         current_app.config['GLUETUN_HOST'],
         current_app.config['GLUETUN_PROXY_PORT'],
         px_user,
@@ -100,6 +101,8 @@ def status():
         'active_server_verified': active_info['verified'],
         'active_filter':        format_filters(filters) if filters else None,
         'vpn_connected':        vpn_status == 'running',
+        **_live_addresses(vpn_status, seed, active_server, current_app.config['GLUETUN_HOST'],
+                          current_app.config['GLUETUN_PROXY_PORT'], px_user, px_pass),
         'next_benchmark_at':    next_run.isoformat() if next_run else None,
         'dns_path': {
             'intermediary': dns_path.get('intermediary', {}),
@@ -164,6 +167,10 @@ def servers():
                                THEN st.latency_ms END), 1)    AS avg_lat,
                 COUNT(CASE WHEN st.success=1 THEN 1 END)      AS tests_ok,
                 COUNT(CASE WHEN st.success=0 THEN 1 END)      AS tests_fail,
+                (SELECT public_ip FROM speed_tests WHERE server_name=s.name AND success=1
+                 ORDER BY tested_at DESC, id DESC LIMIT 1) AS last_ipv4,
+                (SELECT public_ipv6 FROM speed_tests WHERE server_name=s.name AND success=1
+                 ORDER BY tested_at DESC, id DESC LIMIT 1) AS last_ipv6,
                 MAX(st.tested_at)                              AS last_tested_at
             FROM servers s
             LEFT JOIN speed_tests st ON st.server_name = s.name
@@ -192,6 +199,8 @@ def servers():
             'tests_ok':             r['tests_ok'],
             'tests_fail':           r['tests_fail'],
             'last_tested_at':       r['last_tested_at'],
+            'last_ipv4':            r['last_ipv4'],
+            'last_ipv6':            r['last_ipv6'],
             'confidence':           conf.get('level'),
             'confidence_nb':        conf.get('nb'),
             'avg_jitter_ms':        stab.get('avg_jitter'),
@@ -291,7 +300,7 @@ def switches():
     with get_db() as db:
         rows = db.execute(
             '''SELECT id, from_server, to_server, reason, success,
-                      connect_secs, from_mbps, to_mbps, to_ipv4, to_ipv6,
+                      connect_secs, from_mbps, to_mbps, from_ipv4, from_ipv6, to_ipv4, to_ipv6,
                       av_from.bw_max_mbps AS from_airvpn_bw_max_mbps,
                       av_to.bw_max_mbps AS to_airvpn_bw_max_mbps,
                       switched_at

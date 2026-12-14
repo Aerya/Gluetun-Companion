@@ -2,6 +2,7 @@
 {% block title %}{{ t.nav_servers }} - Gluetun Companion{% endblock %}
 
 {% block content %}
+{% from '_addresses.html' import pair %}
 <div id="manual-switch-status" class="alert alert-info d-none" role="status" aria-live="polite"></div>
 <script>
 (() => {
@@ -702,9 +703,7 @@
             <td><span class="text-muted">—</span></td>
             {% endif %}
             <td class="srv-col-ip">
-              <small class="text-muted font-monospace">{{ s.last_ipv4 or '—' }}
-              {% if s.last_ipv6 %}<br><span style="font-size:.7rem">{{ s.last_ipv6 }}</span>{% endif %}
-              </small>
+              {{ pair(s.last_ipv4, s.last_ipv6) }}
             </td>
             <td>
               {% if s.avg_dl %}

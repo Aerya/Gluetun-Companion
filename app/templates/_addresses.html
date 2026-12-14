@@ -1,0 +1,7 @@
+{% macro pair(first, second) -%}
+  <small class="text-muted font-monospace text-break">
+    {% for address in [first, second] if address %}
+      <span class="d-block">{{ 'IPv6' if ':' in address else 'IPv4' }} {{ address }}</span>
+    {% else %}—{% endfor %}
+  </small>
+{%- endmacro %}

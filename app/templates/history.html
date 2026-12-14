@@ -2,6 +2,7 @@
 {% block title %}{{ t.nav_history }} - Gluetun Companion{% endblock %}
 
 {% block content %}
+{% from '_addresses.html' import pair %}
 <style>
   .method-sidecar { background: #f6c86e; color: #111820; }
   .method-qc { background: #8b5cf6; color: #fff; }
@@ -602,9 +603,7 @@
           </td>
           <td>{{ ('%.0f ms'|format(r.latency_ms)) if r.latency_ms else '—' }}</td>
           <td>
-            <small class="text-muted font-monospace">{{ r.public_ip or '—' }}
-            {% if r.public_ipv6 %}<br><span style="font-size:.7rem">{{ r.public_ipv6 }}</span>{% endif %}
-            </small>
+            {{ pair(r.public_ip, r.public_ipv6) }}
           </td>
           <td>
             {% if r.jitter_ms is not none %}

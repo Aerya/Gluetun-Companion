@@ -310,7 +310,8 @@ class ExecStateSurfaceTest(unittest.TestCase):
             sess['logged_in'] = True
             sess['username'] = 'admin'
             sess['_csrf_token'] = 'csrf-test'
-        for target, value in (('app.routes.probe_diagnostic', ('running', '1.2.3.4', '')),
+        for target, value in (('app.routes.get_public_ips', ('1.2.3.4', None)),
+                              ('app.routes.probe_diagnostic', ('running', '1.2.3.4', '')),
                               ('app.routes.get_current_filters', {'name': 'Chamukuy,Bunda'})):
             p = patch(target, return_value=value)
             p.start()
@@ -330,7 +331,7 @@ class ExecStateSurfaceTest(unittest.TestCase):
         for info in ({'name': 'Bunda', 'source': 'catalogue', 'verified': True},
                      {'name': 'Bunda', 'source': 'configured', 'verified': False}):
             with patch('app.gluetun.get_active_server_info', return_value=info), \
-                 patch('app.gluetun.get_vpn_status', return_value='running'), \
+                 patch('app.gluetun.probe_diagnostic', return_value=('running', '1.2.3.4', '')), \
                  patch('app.gluetun.get_current_filters', return_value={}), \
                  patch('app.dns_path.get_dns_path', return_value={}):
                 resp = self.client.get('/api/v1/status', headers=hdr)
