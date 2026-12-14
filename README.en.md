@@ -89,6 +89,8 @@ Choose the switching profile in Settings. Balanced remains the default. At 90% i
 
 Both profiles support inclusive jitter and failure limits. Leave blank to disable a limit. Enter 0 to require zero failures. The sidecar measures failed TCP connections as a proxy for network loss. Missing required measurements or exceeded limits exclude a server. With no eligible candidate, the benchmark skips switching. Scheduled rotations, emergency failover and manual switches remain independent.
 
+The dashboard shows what’s new once per browser in the selected interface language. Click the megaphone to reopen it. If local storage is blocked, use this button to open it manually.
+
 ## Compatibility
 
 | Item | Support |

@@ -91,3 +91,22 @@ def test_settings_ranking_and_no_fallback(client):
     form['weight_max_jit'] = '-1'
     assert client.post('/settings', data=form, headers={'Accept': 'application/json'}).status_code == 400
     assert read_policy()['max_jit'] == 0
+
+
+@pytest.mark.parametrize('lang, browser, title, single, dismiss', [
+    ('fr', 'en', 'Nouveautés', 'Monoflux', 'Ne plus afficher'),
+    ('en', 'fr', 'What&#39;s new', 'Single-stream', 'Don&#39;t show again'),
+])
+def test_announcement_uses_saved_language(client, lang, browser, title, single, dismiss):
+    database.set_setting('ui_lang', lang)
+    database.set_setting('active_profile', 'ddl')
+    with patch('app.routes.probe_diagnostic', return_value=('running', None, '')), \
+         patch('app.routes.get_active_server_info', return_value={
+             'name': 'Stable', 'source': 'catalogue', 'verified': True}):
+        html = client.get('/', headers={'Accept-Language': browser}).get_data(as_text=True)
+    assert f'id="whatsNewTitle">{title}<' in html
+    assert dismiss in html
+    assert 'companion_news_stability_proxy_v1' in html
+    servers = client.get('/servers').get_data(as_text=True)
+    assert single in servers
+    assert 'id="whatsNew"' not in servers

@@ -90,6 +90,8 @@ Dans Paramètres, choisissez le profil de bascule. Le profil Équilibré reste a
 
 Ces deux profils acceptent des plafonds inclusifs de gigue et d’échecs. Laissez vide pour désactiver un plafond. Saisissez 0 pour exiger zéro échec. Le sidecar mesure les tentatives de connexion TCP échouées, une approximation des pertes réseau. Une mesure requise absente ou un plafond dépassé écarte le serveur. Sans candidat admissible, le benchmark ne déclenche aucune bascule. Les rotations programmées, le secours d’urgence et les bascules manuelles restent indépendants.
 
+La fenêtre de nouveautés apparaît une fois par navigateur sur le tableau de bord, dans la langue de l’interface. Cliquez sur le mégaphone pour la relire. Si le stockage local est bloqué, utilisez ce bouton pour l’ouvrir manuellement.
+
 ## Compatibilité
 
 | Élément | Support |
