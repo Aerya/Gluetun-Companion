@@ -335,20 +335,23 @@
 {% endif %}
 
 {# ── Filters + sort bar ──────────────────────────────────────────────────── #}
-<div class="mb-3" id="profilePreview">
+<form class="mb-3" id="profilePreview" method="post" action="{{ url_for('main.api_set_profile') }}">
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
   <div class="d-flex align-items-center gap-2 flex-wrap">
     <small class="text-muted fw-semibold text-nowrap">
       <i class="bi bi-sliders2 me-1"></i>{{ t.srv_profile_label }} :
     </small>
     {% for pk, pv in profiles.items() %}
-    <button type="button" data-profile="{{ pk }}" data-best="{{ profile_bests.get(pk) or '' }}"
+    <button type="submit" name="active_profile" value="{{ pk }}" data-profile="{{ pk }}"
             class="btn btn-sm {{ 'btn-success' if active_profile == pk else 'btn-outline-secondary' }} py-0 px-2"
             style="font-size:.78rem"
             title="{{ pv.hint_fr if lang == 'fr' else pv.hint_en }}">
       {{ pv.label_fr if lang == 'fr' else pv.label_en }}
     </button>
     {% endfor %}
-    {% if profile_best %}
+    {% if not profile_best and active_profile in ("stability", "custom") %}
+    <span class="text-warning">{{ t.no_candidate }}</span>
+    {% elif profile_best %}
     <span class="ms-2 text-muted" style="font-size:.75rem">
       <i class="bi bi-trophy-fill text-warning me-1"></i>{{ t.srv_profile_best }} :
       <code class="text-warning" id="profileBestName">{{ profile_best }}</code>
@@ -363,7 +366,7 @@
     <i class="bi bi-exclamation-triangle-fill me-1"></i>{{ t.srv_profile_data_limited }}
   </div>
   {% endif %}
-</div>
+</form>
 
 <form method="get" class="row g-2 mb-3 align-items-end" id="srv-sort-form">
   <input type="hidden" name="sort" id="srv-sort-val" value="{{ sort }}">
@@ -609,7 +612,9 @@
               {% endif %}
               {# ── Score breakdown popover ── #}
               {% set _det = profile_scores_detail.get(s.name) %}
-              {% if _det %}
+              {% if _det and _det.reason %}
+                <small class="text-warning">{{ t[_det.reason] }}</small>
+              {% elif _det %}
                 {%- set _lang = lang -%}
                 {%- set _profile_lbl = profiles.get(active_profile, {}) -%}
                 {%- set _plabel = _profile_lbl.label_fr if _lang == 'fr' else _profile_lbl.label_en -%}
@@ -621,6 +626,8 @@
                   ('ul',   t.score_detail_ul,   _c.ul,   _r.ul,   ' Mbps', False),
                   ('lat',  t.score_detail_lat,  _c.lat,  _r.lat,  ' ms',   True),
                   ('jit',  t.score_detail_jit,  _c.jit,  _r.jit,  ' ms',   True),
+                  ('single', 'Mono', _c.single, _r.single, ' Mbps', False),
+                  ('reconnect', t.score_reconnect, _c.reconnect, _r.reconnect, '', True),
                   ('loss', t.score_detail_loss, _c.loss, _r.loss, '%',     True),
                 ] -%}
                 {%- set ns = namespace(pop_rows='') -%}
@@ -628,7 +635,7 @@
                   {%- if _w.get(key, 0) > 0 -%}
                     {%- set bar_cls = 'bg-success' if comp >= 70 else ('bg-warning' if comp >= 40 else 'bg-danger') -%}
                     {%- set raw_fmt = ('%.1f'|format(raw) ~ unit) if raw is not none else '—' -%}
-                    {%- set pop_row -%}<div style="margin-bottom:4px"><div class="d-flex justify-content-between" style="font-size:.72rem"><span>{{ label }}</span><span class="text-muted">{{ raw_fmt }}</span></div><div class="progress" style="height:4px"><div class="progress-bar {{ bar_cls }}" style="width:{{ comp }}%"></div></div></div>{%- endset -%}
+                    {%- set pop_row -%}<div style="margin-bottom:4px"><div class="d-flex justify-content-between" style="font-size:.72rem"><span>{{ label }} ({{ (_w[key] * 100 / (_w.values() | sum)) | round(1) }}%)</span><span class="text-muted">{{ raw_fmt }}</span></div><div class="progress" style="height:4px"><div class="progress-bar {{ bar_cls }}" style="width:{{ comp }}%"></div></div></div>{%- endset -%}
                     {%- set ns.pop_rows = ns.pop_rows ~ pop_row -%}
                   {%- endif -%}
                 {%- endfor -%}
@@ -1239,64 +1246,6 @@
 
 {% block scripts %}
 <script>
-// ── Profile switcher ─────────────────────────────────────────────────────
-(function() {
-  const _tBest   = {{ t.srv_profile_best | tojson }};
-  const _csrfTok = {{ csrf_token() | tojson }};
-  const _setUrl  = {{ url_for('main.api_set_profile') | tojson }};
-
-
-
-  function _moveTrophy(best, profileKey) {
-    // Remove all existing trophies injected by JS or server
-    document.querySelectorAll('.profile-trophy').forEach(el => el.remove());
-
-    if (!best || profileKey === 'balanced') return;
-
-    // Table view trophy
-    const row = document.querySelector('#view-table tr[data-srv="' + CSS.escape(best) + '"]');
-    if (row) {
-      const td = row.querySelector('td:first-child');
-      if (td) {
-        const sp = document.createElement('span');
-        sp.className = 'ms-1 text-warning profile-trophy';
-        sp.title = _tBest;
-        sp.innerHTML = '<i class="bi bi-trophy-fill"></i>';
-        td.appendChild(sp);
-      }
-    }
-
-  }
-
-  document.querySelectorAll('#profilePreview [data-profile]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const pk   = btn.dataset.profile;
-      const best = btn.dataset.best || '';
-
-      // Update button styles
-      document.querySelectorAll('#profilePreview [data-profile]').forEach(other => {
-        other.classList.toggle('btn-success', other === btn);
-        other.classList.toggle('btn-outline-secondary', other !== btn);
-      });
-
-      // Update header text
-      const target = document.getElementById('profileBestName');
-      if (target) target.textContent = best || '—';
-
-      // Move trophy in table + cards
-      _moveTrophy(best, pk);
-
-      // Persist preference (best-effort AJAX, no page reload)
-      fetch(_setUrl, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: '_csrf_token=' + encodeURIComponent(_csrfTok)
-             + '&active_profile=' + encodeURIComponent(pk),
-      }).catch(() => {});
-    });
-  });
-})();
-
 // ── HTML escape helper ────────────────────────────────────────────────────
 function _esc(str) {
   return String(str)
