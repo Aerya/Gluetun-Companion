@@ -9,6 +9,24 @@ from app.port_forwarding import (
 )
 
 
+class SharedNetworkTest(unittest.TestCase):
+    @patch('app.port_forwarding._docker_published_ports', return_value={'tcp': False})
+    @patch('app.port_forwarding._container_env')
+    def test_manual_airvpn_and_host_checks(self, env, mappings):
+        rule = dict(provider='airvpn', mode='manual', port=5000, protocols='tcp')
+        env.return_value = {'FIREWALL_VPN_INPUT_PORTS': '5000'}
+        result = inspect_port_forward(rule, 'vpn')
+        self.assertEqual(result['overall_state'], 'ok')
+        self.assertEqual(result['gluetun_input']['state'], 'optional')
+        mappings.assert_not_called()
+        env.return_value = {'FIREWALL_INPUT_PORTS': '5000'}
+        self.assertEqual(inspect_port_forward(rule, 'vpn')['overall_state'], 'bad')
+        env.return_value['FIREWALL_VPN_INPUT_PORTS'] = '5000'
+        rule['mode'] = 'host'
+        self.assertEqual(inspect_port_forward(rule, 'vpn')['overall_state'], 'bad')
+        mappings.assert_called_once()
+
+
 class ProtonPortForwardingTest(unittest.TestCase):
     def test_gluetun_control_server_port_payload(self):
         self.assertEqual(_extract_ports({'port': 5914}), [5914])

@@ -70,6 +70,10 @@ Update image trust stores and TLS components following the eMudhra incident. Che
 
 Companion matches the requested server against the endpoint in Gluetun logs and its catalogue. Unverified targets are listed separately. A timeout or a different server fails the switch. Only confirmed switches trigger success notifications.
 
+**Shared network AirVPN ports**
+
+For manual AirVPN rules, check FIREWALL_VPN_INPUT_PORTS and the qBittorrent listening port. Docker publishing and FIREWALL_INPUT_PORTS are optional. Choose Manual with host publishing to require both. External reachability is tested separately.
+
 ## Features
 
 - sidecar or Gluetun HTTP proxy benchmarks;
