@@ -319,6 +319,22 @@
       {% else %}
       <div class="text-muted mb-1">—</div>
       {% endif %}
+      {% if report %}
+      <details class="small mb-2">
+        <summary>{{ t.cycle_report }}</summary>
+        {% set passed = report.values()|select('equalto','queue_ok')|list|length %}
+        {% set failed = report.values()|select('equalto','queue_failed')|list|length %}
+        {{ t.cycle_counts }}<br>
+        {{ report|length }} · {{ passed }} · {{ failed }} · {{ report|length - passed - failed }}
+        <ul class="overflow-auto" style="max-height:14rem">
+        {% for name, reason in report.items() %}
+          <li>{{ name }} · {{ t[reason] }}</li>
+        {% endfor %}
+        </ul>
+        <a href="{{ url_for('main.settings') }}#wireguard">{{ t.start_create_profile_manual }}</a>
+        <a href="{{ url_for('main.getting_started') }}">{{ t.start_title }}</a>
+      </details>
+      {% endif %}
       {% if last_cycle and last_cycle.duration_secs %}
       <div class="text-muted mb-3" style="font-size:.75rem">
         {{ t.dash_last_cycle }} {{ last_cycle.duration_secs | int }}s

@@ -1633,6 +1633,7 @@ def _do_benchmark(
             cycle_id = db.execute(
                 'INSERT INTO benchmark_cycles (started_at) VALUES (CURRENT_TIMESTAMP)'
             ).lastrowid
+        report = {row['name']: 'queue_cancelled' for row in servers}
         set_setting('benchmark_total_servers', str(len(servers)))
         set_setting('benchmark_done_servers', '0')
         _progress_log('progress_servers_selected', count=len(servers))
@@ -1742,6 +1743,9 @@ def _do_benchmark(
         # every server, which hammered the registry/DNS and made each test fail on a
         # transient DNS hiccup (→ proxy fallback → unwanted server switch).
         if sidecar_mode and servers and _port_conflict(sidecar_port):
+            with get_db() as db:
+                db.execute('UPDATE benchmark_cycles SET finished_at=CURRENT_TIMESTAMP, report=? WHERE id=?',
+                           (_json.dumps(dict.fromkeys(report, 'queue_port')), cycle_id))
             return
         if sidecar_mode and servers:
             from .gluetun import pull_sidecar_image
@@ -1772,7 +1776,7 @@ def _do_benchmark(
                 _sidecar_reuse = True
 
             if sidecar_mode:
-                if not _effective_sidecar and not _sidecar_reuse:
+                if not _effective_sidecar.get('WIREGUARD_PRIVATE_KEY') and not _sidecar_reuse:
                     _skip_reason = (
                         f'no sidecar key or reuse option for profile #{_pid}'
                         if _pid else 'server has no VPN profile'
@@ -1796,6 +1800,7 @@ def _do_benchmark(
                             row['name'], _skip_reason,
                         )
                         set_setting('benchmark_done_servers', str(idx))
+                        report[row['name']] = 'queue_key' if _pid else 'queue_missing'
                         if _pid:
                             _progress_log('progress_skip_no_sidecar_key', name=row['name'], profile_id=_pid)
                         else:
@@ -1832,6 +1837,7 @@ def _do_benchmark(
                     wg_profile=_penv,   # pass profile so switch_server writes WG creds
                 )
             if result:
+                report[row['name']] = 'queue_ok'
                 results.append(result)
                 _progress_log('progress_server_ok', name=row['name'], dl=f'{float(result.get("dl", 0) or 0):.1f}')
                 if tracker_checks_enabled and not observation:
@@ -1865,6 +1871,7 @@ def _do_benchmark(
                     )
                     _progress_log('progress_interrupted', name=row['name'])
                     break
+                report[row['name']] = 'queue_failed'
                 _progress_log('progress_server_failed', name=row['name'])
                 _excluded_failures = _update_consecutive_failures(
                     row['name'], success=False, threshold=auto_exclude
@@ -2327,9 +2334,9 @@ def _do_benchmark(
         with get_db() as db:
             db.execute(
                 '''UPDATE benchmark_cycles
-                   SET finished_at=CURRENT_TIMESTAMP, duration_secs=?, servers_tested=?, best_server=?
+                   SET finished_at=CURRENT_TIMESTAMP, duration_secs=?, servers_tested=?, best_server=?, report=?
                    WHERE id=?''',
-                (duration_secs, len(results), best_server_label, cycle_id),
+                (duration_secs, len(results), best_server_label, _json.dumps(report), cycle_id),
             )
 
         if _notif_bench_end and results and not observation:
@@ -2484,7 +2491,7 @@ def _do_single_server(app, server_name: str, filter_type: str, *, isolated: bool
         sidecar_proxy_fallback = not isolated and get_setting('sidecar_proxy_fallback', '0') == '1'
 
         if sidecar_mode and _port_conflict(sidecar_port):
-            return
+            return 'queue_port'
         # ── Load WireGuard profile for this server (profile-aware switch) ────
         with get_db() as _db_ss:
             _srv_row = _db_ss.execute(
@@ -2496,6 +2503,8 @@ def _do_single_server(app, server_name: str, filter_type: str, *, isolated: bool
         _ss_sidecar_reuse = False
         if _ss_profile_id is not None:
             _ss_p = _get_prof_ss(_ss_profile_id)
+            if isolated and (not _ss_p or not _ss_p.get('enabled')):
+                return 'queue_missing'
             if _ss_p:
                 _ss_prov_key = _ss_p['provider']
                 _ss_prov_def = _WGP_SS.get(_ss_prov_key, {})
@@ -2546,11 +2555,13 @@ def _do_single_server(app, server_name: str, filter_type: str, *, isolated: bool
             # ── Sidecar mode: test in isolation, switch only on success ──────
             # Build sidecar env: profile vars + dedicated key override, or
             # profile vars only when reuse is explicitly enabled.
-            _ss_sidecar_allowed = bool(_ss_sidecar_override) or _ss_sidecar_reuse
+            _ss_sidecar_allowed = bool(_ss_sidecar_override.get('WIREGUARD_PRIVATE_KEY')) or _ss_sidecar_reuse
             _ss_sidecar_env = (
                 _sidecar_extra_env(server_name, filter_type, _ss_wg_profile, _ss_sidecar_override)
                 if _ss_wg_profile and _ss_sidecar_allowed else {}
             )
+            if isolated and _ss_wg_profile and not _ss_sidecar_allowed:
+                return 'queue_key'
             if _ss_wg_profile and not _ss_sidecar_allowed:
                 logger.info(
                     'Server %s: skipping sidecar (no sidecar key or reuse option for profile #%s)',
@@ -2631,6 +2642,10 @@ def _do_single_server(app, server_name: str, filter_type: str, *, isolated: bool
                 logger.info('Single-server proxy test done: %s %.1f Mbps — Gluetun stays on this server',
                             server_name, result['dl'])
 
+        if isolated:
+            if _stop_event.is_set() or manual_switch_pending():
+                return 'queue_cancelled'
+            return 'queue_ok' if result else 'queue_failed'
         if result:
             _update_consecutive_failures(server_name, success=True, threshold=auto_exclude)
         else:

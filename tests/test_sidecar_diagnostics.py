@@ -246,3 +246,42 @@ def test_control_refusal_has_no_response_body():
         get.return_value.status_code = 401
         assert control_probe('vpn') == 'pf_control_auth_required'
         assert get.call_args.kwargs['allow_redirects'] is False
+
+
+def test_queue_deduplicates_and_isolates_batches(setup_app):
+    from app import test_queue
+    from app.database import get_db, create_vpn_profile
+    client = signed_client(setup_app)
+    profile = create_vpn_profile('Isolated', 'airvpn', {}, sidecar_private_key='dummy')
+    with get_db() as db:
+        ids = [db.execute("INSERT INTO servers(name, vpn_profile_id) VALUES (?, ?)",
+                          (name, profile)).lastrowid for name in ('First', 'Second')]
+    with patch('app.test_queue.threading.Thread') as thread:
+        for batch in (ids[:1], ids):
+            response = client.post('/servers/isolated', data={
+                '_csrf_token': 'test-csrf', 'server_id': batch})
+            assert response.status_code == 302
+        thread.assert_called_once()
+    assert client.get('/api/isolated-tests').json['pending'] == ['First', 'Second']
+    with patch('app.scheduler._do_single_server', side_effect=[RuntimeError(), 'queue_ok']) as run:
+        test_queue._drain(setup_app)
+        assert [c.args[1] for c in run.call_args_list] == ['First', 'Second']
+        assert all(c.kwargs['isolated'] for c in run.call_args_list)
+    assert not test_queue.snapshot()['pending']
+    assert test_queue.snapshot()['recent'][:2] == [('Second', 'queue_ok'), ('First', 'queue_failed')]
+
+
+def test_distribution_and_cycle_report(setup_app):
+    from app.database import get_db
+    client = signed_client(setup_app)
+    with get_db() as db:
+        db.execute("INSERT INTO servers(name) VALUES ('Adhil')")
+        for speed in [24, 59, 426]:
+            db.execute("INSERT INTO speed_tests(server_name, success, download_mbps) VALUES ('Adhil', 1, ?)",
+                       (speed,))
+        db.execute("INSERT INTO benchmark_cycles(started_at, finished_at, report) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?)",
+                   ('{"Adhil":"queue_ok","Skipped":"queue_key"}',))
+    result = client.get('/api/server-detail?name=Adhil').json['distribution']
+    assert result['median'] == 59 and result['count'] == 3 and result['deviation'] > 180
+    with patch('app.routes.probe_diagnostic', return_value=('stopped', None, 'failed')):
+        assert '2 · 1 · 0 · 1' in client.get('/').get_data(as_text=True)

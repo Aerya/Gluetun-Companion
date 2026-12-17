@@ -3,6 +3,38 @@
 
 {% block content %}
 {% from '_addresses.html' import pair %}
+<form id="isolated-tests" action="{{ url_for('main.isolated_tests') }}" method="post" class="mb-2">
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+  <button class="btn btn-outline-info btn-sm">{{ t.queue_many }}</button>
+  <span id="queue-status" class="small" role="status"></span>
+</form>
+<details id="queue-history" hidden class="mb-3">
+  <summary>{{ t.queue_recent }}</summary>
+  <ul></ul>
+  <a href="{{ url_for('main.settings') }}#wireguard">{{ t.start_create_profile_manual }}</a>
+  <a href="{{ url_for('main.getting_started') }}">{{ t.start_title }}</a>
+</details>
+<script>
+async function refreshTestQueue() {
+  const box = document.getElementById('queue-status');
+  try {
+    const response = await fetch({{ url_for('main.isolated_status')|tojson }});
+    const state = await response.json();
+    box.textContent = state.pending.length ? {{ t.queue_pending|tojson }} + ' · ' + state.pending.join(', ') : '';
+    const history = document.getElementById('queue-history');
+    history.hidden = !state.recent.length;
+    history.querySelector('ul').replaceChildren(...state.recent.map(([name, result]) => {
+      const row = document.createElement('li');
+      row.textContent = name + ' · ' + result;
+      return row;
+    }));
+    if (state.pending.length) setTimeout(refreshTestQueue, 2500);
+  } catch {
+    box.textContent = {{ t.manual_status_unavailable|tojson }};
+  }
+}
+refreshTestQueue();
+</script>
 <div id="manual-switch-status" class="alert alert-info d-none" role="status" aria-live="polite"></div>
 <script>
 (() => {
@@ -583,9 +615,11 @@
           <tr class="{{ '' if s.enabled else 'opacity-50' }}" data-srv="{{ s.name }}"
               {% if is_active %}style="border-left:3px solid var(--bs-success)"{% endif %}>
             <td>
+              <input form="isolated-tests" class="form-check-input" type="checkbox" name="server_id"
+                     value="{{ s.id }}" aria-label="{{ t.queue_only }} · {{ s.name }}">
               {{ server_flag(s.name) }}{{ server_provider_icon(s.name) | safe }}
               <a href="#" class="text-decoration-none"
-                 onclick="openServerDrawer({{ s.name | tojson }}, {{ s.id }}, {{ 1 if s.enabled else 0 }}); return false;"
+                 onclick="openServerDrawer({{ s.name | tojson | forceescape }}, {{ s.id }}, {{ 1 if s.enabled else 0 }}); return false;"
                  title="{{ t.drawer_open_hint }}"><code>{{ s.name }}</code></a>
               {{ server_type_badges(s.name) | safe }}
               {% if is_active %}
@@ -810,11 +844,16 @@
               </small>
             </td>
             <td class="text-end" style="white-space:nowrap">
-              <form method="post" action="{{ url_for('main.test_server_now', server_id=s.id) }}" class="d-inline"
-                    onsubmit="return confirm('{{ t.srv_confirm_test_a }} {{ s.name }} {{ t.srv_confirm_test_b }}')">
+              <form method="post" action="{{ url_for('main.isolated_tests') }}" class="d-inline">
                 <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-                <button class="btn btn-outline-info btn-sm py-1 px-2" title="{{ t.srv_test_now }}" aria-label="{{ t.srv_test_now }}">
-                  <i class="bi bi-speedometer2 fs-6"></i>
+                <button name="server_id" value="{{ s.id }}" class="btn btn-outline-info btn-sm"
+                        title="{{ t.queue_only }}" aria-label="{{ t.queue_only }}"><i class="bi bi-speedometer2"></i></button>
+              </form>
+              <form method="post" action="{{ url_for('main.test_server_now', server_id=s.id) }}" class="d-inline"
+                    onsubmit="return confirm({{ t.queue_confirm|tojson|forceescape }})">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-outline-info btn-sm py-1 px-2" title="{{ t.queue_switch }}" aria-label="{{ t.queue_switch }}">
+                  <i class="bi bi-lightning-charge fs-6"></i>
                 </button>
               </form>
               <form method="post" action="{{ url_for('main.manual_switch', server_id=s.id) }}" class="d-inline"
@@ -1227,9 +1266,13 @@
       </div>
       {# Actions #}
       <div class="d-flex gap-2 flex-wrap">
-        <form method="post" id="drawer-test-form" class="d-inline">
+        <form method="post" action="{{ url_for('main.isolated_tests') }}" class="d-inline">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-          <button class="btn btn-sm btn-outline-info"><i class="bi bi-speedometer2"></i> {{ t.srv_test_now }}</button>
+          <button id="drawer-isolate" class="btn btn-sm btn-outline-info" name="server_id">{{ t.queue_only }}</button>
+        </form>
+        <form method="post" id="drawer-test-form" class="d-inline" onsubmit="return confirm({{ t.queue_confirm|tojson|forceescape }})">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-info"><i class="bi bi-speedometer2"></i> {{ t.queue_switch }}</button>
         </form>
         <form method="post" id="drawer-switch-form" class="d-inline">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
@@ -2241,6 +2284,7 @@ function openServerDrawer(name, id, enabled) {
   document.getElementById('drawer-content').classList.add('d-none');
   document.getElementById('drawer-error').classList.add('d-none');
   // Wire action forms to this server
+  document.getElementById('drawer-isolate').value = id;
   document.getElementById('drawer-test-form').action   = _DRAWER_URLS.test.replace('123456789', id);
   document.getElementById('drawer-switch-form').action = _DRAWER_URLS.switch.replace('123456789', id);
   document.getElementById('drawer-history-link').href  = _DRAWER_URLS.history + '?server=' + encodeURIComponent(name);
@@ -2264,6 +2308,9 @@ function openServerDrawer(name, id, enabled) {
            <strong>${val}</strong></div></div>`;
       const fmt = (v, suffix) => (v === null || v === undefined) ? '—' : (Math.round(v * 10) / 10) + suffix;
       document.getElementById('drawer-stats').innerHTML =
+        stat({{ t.median_dl|tojson }}, fmt(d.distribution.median, ' Mbps')) +
+        stat({{ t.std_dl|tojson }}, fmt(d.distribution.deviation, ' Mbps')) +
+        stat({{ t.sample_size|tojson }}, d.distribution.count) +
         stat(_DRAWER_T.avgDl,  fmt(a.avg_dl, ' Mbps')) +
         stat(_DRAWER_T.avgUl,  fmt(a.avg_ul, ' Mbps')) +
         stat(_DRAWER_T.avgLat, fmt(a.avg_lat, ' ms')) +

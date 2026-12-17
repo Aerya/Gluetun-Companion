@@ -909,6 +909,7 @@ def dashboard():
         bench_include_types=_dash_include_types,
         airvpn_bench_filter_active=(_dash_airvpn_max_load > 0 or _dash_airvpn_max_users > 0),
         last_cycle=last_cycle,
+        report=json.loads(last_cycle['report']) if last_cycle and last_cycle['report'] else {},
         total_tests=total_tests,
         sparkline_server=sparkline_server,
         sparkline_labels=sparkline_labels,
@@ -1738,10 +1739,41 @@ def _execute_manual_switch(server_id):
         raise RuntimeError('Switch failed')
 
 
+@bp.route('/servers/isolated', methods=['POST'])
+@login_required
+def isolated_tests():
+    from .test_queue import enqueue
+    ids = list(dict.fromkeys(request.form.getlist('server_id', type=int)))
+    if not ids or len(ids) > 200:
+        flash_t('queue_invalid', 'warning')
+    else:
+        placeholders = ','.join('?' for _ in ids)
+        with get_db() as db:
+            rows = db.execute(f'SELECT id, name FROM servers WHERE id IN ({placeholders})', ids)
+            by_id = {row['id']: row for row in rows}
+        if len(by_id) == len(ids) and enqueue(current_app._get_current_object(), [by_id[i] for i in ids]):
+            flash_t('queue_added', 'info')
+        else:
+            flash_t('queue_invalid', 'warning')
+    return redirect(url_for('main.servers'))
+
+
+@bp.route('/api/isolated-tests')
+@login_required
+def isolated_status():
+    from .test_queue import snapshot
+    state = snapshot()
+    labels = get_t()
+    return jsonify(pending=state['pending'], recent=[
+        [name, labels[key]] for name, key in state['recent']
+    ])
+
+
 @bp.route('/servers/test/<int:server_id>', methods=['POST'])
 @login_required
 def test_server_now(server_id):
-    if get_setting('benchmark_running', '0') == '1':
+    from .test_queue import snapshot
+    if snapshot()['pending'] or get_setting('benchmark_running', '0') == '1':
         flash_t('flash_benchmark_running', 'warning')
         return redirect(url_for('main.servers'))
 
@@ -3845,8 +3877,16 @@ def api_server_detail():
             "WHERE to_server LIKE '%' || ? OR from_server LIKE '%' || ? "
             'ORDER BY switched_at DESC LIMIT 5', (name, name),
         ).fetchall()
+        downloads = [row[0] for row in db.execute(
+            "SELECT download_mbps FROM speed_tests WHERE server_name=? AND success=1 "
+            "AND test_method!='proxy_qc' AND download_mbps IS NOT NULL", (name,)
+        )]
+    import statistics
     return jsonify({
         'ok': True,
+        'distribution': dict(count=len(downloads),
+                             median=statistics.median(downloads) if downloads else None,
+                             deviation=statistics.pstdev(downloads) if downloads else None),
         'server': dict(srv),
         'aggregate': dict(agg) if agg else {},
         'tests': [dict(r) for r in tests],
