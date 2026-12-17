@@ -82,6 +82,10 @@ Open Getting started to check HTTP proxy access, control server permissions, pro
 
 All profiles can exclude servers at 50 ms jitter or 5% probe failures. Cycle ranking checks current measurements too. Rotations and failover use historical averages. If no server qualifies, no replacement is selected. Proxy tests can change the tunnel during measurement.
 
+**On-demand isolated tests**
+
+In Servers, select several servers or choose Test only. Isolated tests use the sidecar without proxy fallback. The queue holds 200 distinct servers and clears on restart. Test and switch can change the tunnel. See the cycle report on the dashboard and the median, standard deviation and sample count in server details.
+
 ## Features
 
 - sidecar or Gluetun HTTP proxy benchmarks;

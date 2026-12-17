@@ -83,6 +83,10 @@ Dans Premiers pas, vérifiez le proxy HTTP, les droits du serveur de contrôle, 
 
 Tous les profils peuvent écarter un serveur dès 50 ms de gigue ou 5 % d’échecs de sonde. Le classement du cycle vérifie aussi la mesure courante. Les rotations et le secours utilisent les moyennes historiques. Sans candidat admissible, aucune cible de remplacement n’est choisie. Les tests par proxy peuvent changer le tunnel pendant la mesure.
 
+**Tests isolés à la demande**
+
+Dans Serveurs, cochez plusieurs serveurs ou choisissez Tester uniquement. Les tests isolés utilisent le sidecar sans secours par proxy. La file accepte 200 serveurs distincts et se vide au redémarrage. Tester et basculer peut modifier le tunnel. Consultez le bilan du cycle sur le tableau de bord et la médiane, l’écart type et le nombre de mesures dans la fiche du serveur.
+
 ## Fonctionnalités
 
 - benchmarks en mode sidecar ou via le proxy HTTP Gluetun ;
