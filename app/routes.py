@@ -2297,6 +2297,7 @@ def settings():
                     flash_t('policy_invalid', 'danger')
                     return redirect(url_for('main.settings'))
                 set_setting('score_policy', json.dumps(policy))
+            set_setting('exclude_red', '1' if request.form.get('exclude_red') else '0')
             set_setting('auto_switch',   '1' if request.form.get('auto_switch') else '0')
             try:
                 wsp = float(request.form.get('weighted_score_current_pct', '65'))
@@ -2823,6 +2824,7 @@ def settings():
         'scoring_window_days':          get_setting('scoring_window_days', '30'),
         'outlier_detection':            get_setting('outlier_detection', '1'),
         'weighted_score_current_pct':   get_setting('weighted_score_current_pct', '65'),
+        'exclude_red': get_setting('exclude_red', '0') == '1',
         'stability_weight':             get_setting('stability_weight', '30'),
         'score_policy':                 read_policy(),
         'active_profile':               get_setting('active_profile', 'balanced'),

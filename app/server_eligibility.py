@@ -75,3 +75,18 @@ def is_server_excluded(db, server_name: str | None, country_codes: set[str] | No
     if not country_codes:
         return False
     return name in excluded_server_names(db, country_codes)
+
+
+def is_red(jitter, loss):
+    return (jitter is not None and jitter >= 50) or (loss is not None and loss >= 5)
+
+
+def excluded_red_servers(results=()):
+    from .database import get_setting, get_stability_all
+    if get_setting('exclude_red', '0') != '1':
+        return set()
+    excluded = {name for name, stats in get_stability_all().items()
+                if is_red(stats['avg_jitter'], stats['avg_loss'])}
+    excluded.update(row['server'] for row in results
+                    if is_red(row.get('jitter_ms'), row.get('packet_loss_pct')))
+    return excluded

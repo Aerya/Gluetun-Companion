@@ -107,7 +107,7 @@ def test_announcement_uses_saved_language(client, lang, browser, title, single, 
         html = client.get('/', headers={'Accept-Language': browser}).get_data(as_text=True)
     assert f'id="whatsNewTitle">{title}<' in html
     assert dismiss in html
-    assert 'companion_news_setup_v1' in html
+    assert 'companion_news_red_v1' in html
     servers = client.get('/servers').get_data(as_text=True)
     assert single in servers
     assert 'id="whatsNew"' not in servers
@@ -157,3 +157,20 @@ def test_public_addresses_across_pages(client):
         with patch('app.routes.probe_diagnostic', return_value=('stopped', None, 'timeout')):
             live = client.get('/api/status').get_json()
             assert live['public_ipv4'] is None and live['public_ipv6'] is None
+
+
+@pytest.mark.parametrize('profile', PROFILES)
+def test_red_exclusion_across_profiles(client, profile):
+    from app.server_eligibility import excluded_red_servers
+    from app.scheduler import _select_failover_candidate
+    assert not excluded_red_servers()
+    client.post('/settings', data=dict(action='save_switch', _csrf_token='test', exclude_red='on'))
+    assert excluded_red_servers() == {'Fast'}
+    assert _select_failover_candidate('Stable') is None
+    results = sample()
+    results[0]['jitter_ms'] = 1
+    best, scores = _best_result_for_active_profile(results, profile)
+    assert 'Fast' not in scores
+    results[1]['packet_loss_pct'] = 5
+    assert _best_result_for_active_profile(results, profile) == (None, {})
+    assert 'Stabilité rouge' in client.get('/servers').get_data(as_text=True)

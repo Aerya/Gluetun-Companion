@@ -236,7 +236,8 @@ def _best_result_for_active_profile(results: list[dict], profile=None) -> tuple[
                 for result in results
             }
     options = dict(policy=read_policy(), reconnects=reconnects) if profile in DIRECT else {}
-    scores = score_results(results, profile, weighted, **options)
+    from .server_eligibility import excluded_red_servers
+    scores = score_results(results, profile, weighted, excluded=excluded_red_servers(results), **options)
     eligible = [r for r in results if r['server'] in scores]
     for r in results:
         if r['server'] not in scores:
@@ -1733,7 +1734,8 @@ def _do_benchmark(
         # the real Gluetun to the candidate (to route the test through it) and
         # leaves it there — only meaningful in sidecar mode, since proxy mode is
         # expected to move Gluetun on its own.
-        _orig_prod_filters = get_current_filters(container) if sidecar_mode else None
+        guard_red = get_setting('exclude_red', '0') == '1'
+        _orig_prod_filters = get_current_filters(container) if sidecar_mode or guard_red else None
 
         # Pull the sidecar image once for the whole cycle (best-effort).  Per-server
         # tests then reuse the cached image instead of pulling (and deleting) it for
@@ -2069,9 +2071,13 @@ def _do_benchmark(
             from .server_eligibility import is_server_excluded
             with get_db() as db:
                 _best_is_excluded = is_server_excluded(db, best['server'])
+            from .server_eligibility import excluded_red_servers
+            if best['server'] in excluded_red_servers([best]):
+                _best_is_excluded = True
             if _best_is_excluded:
+                decision_results = []
                 logger.warning(
-                    'Auto-switch cancelled: %s now belongs to an excluded country',
+                    'Auto-switch cancelled: %s is no longer eligible',
                     best['server'],
                 )
                 best_server_label = None
@@ -2220,7 +2226,7 @@ def _do_benchmark(
         # it started on and record the round-trip in the switch history so the
         # change is auditable instead of silent.
         if (not (auto_sw and decision_results)
-                and sidecar_mode and _orig_prod_filters):
+                and (sidecar_mode or guard_red) and _orig_prod_filters):
             _cur_filters = get_current_filters(container)
             if _cur_filters and _cur_filters != _orig_prod_filters:
                 _orig_ft = next(iter(_orig_prod_filters))
@@ -2999,6 +3005,8 @@ def _select_failover_candidate(
                 ORDER BY avg_dl DESC NULLS LAST, last_ok DESC, s.name''',
             params,
         ).fetchall()
+    from .server_eligibility import excluded_red_servers
+    excluded |= excluded_red_servers()
     excluded |= extra_excluded or set()
     return next((dict(row) for row in rows if row['name'] not in excluded), None)
 
@@ -3041,12 +3049,13 @@ def _run_emergency_failover(app, health_status: str) -> bool:
                 from .database import get_db
                 with get_db() as db:
                     _candidate_is_excluded = is_server_excluded(db, candidate['name'])
-                if _candidate_is_excluded:
-                    error = 'selected failover candidate is in an excluded country'
+                from .server_eligibility import excluded_red_servers
+                if _candidate_is_excluded or candidate['name'] in excluded_red_servers():
+                    error = 'selected failover candidate is no longer eligible'
                     switched = False
                     switch_error = error
                     logger.error(
-                        'Emergency failover refused late candidate %s: country excluded',
+                        'Emergency failover refused late candidate %s: excluded',
                         candidate['name'],
                     )
                 else:

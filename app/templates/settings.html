@@ -1424,6 +1424,12 @@
         </div>
 
         <div class="mb-4 ms-4">
+          <div class="form-check form-switch mb-3">
+            <input id="exclude_red" type="checkbox" class="form-check-input" name="exclude_red"
+                   {{ 'checked' if cfg.exclude_red }}>
+            <label for="exclude_red">{{ t.news_red_title }}</label>
+            <div class="form-text">{{ t.news_red }}</div>
+          </div>
           <label class="form-label small mb-1" for="weighted_score_current_pct">
             {{ t.set_weighted_score_label }}
           </label>
