@@ -321,6 +321,9 @@ def _test_one_server(
 
     if not connected:
         raise RuntimeError(f'VPN connection timeout after {connect_secs:.0f}s')
+    from .gluetun import switch_outcome
+    if switch_outcome(container, server_name, filter_type, connected) == 'failed':
+        raise RuntimeError('Unexpected VPN server')
     # NOTE: post_switch_containers are intentionally NOT restarted here.
     # They are only restarted once after the final winning-server switch in
     # _do_benchmark, not after every per-server test during a benchmark cycle.
@@ -2043,7 +2046,9 @@ def _do_benchmark(
             from_label = format_filters(get_current_filters(container))
 
             # From-server's speed in this cycle (for delta logging)
-            from_name = next(iter(get_current_filters(container).values()), '').split(',')[0].strip()
+            from .gluetun import get_active_server_info
+            current = get_active_server_info(container)
+            from_name = current['name'] if current['verified'] else ''
             from_result = next((r for r in results if r['server'] == from_name), None)
             from_mbps = from_result['dl'] if from_result else None
 
@@ -2132,13 +2137,18 @@ def _do_benchmark(
                     _apply_port_forwards_for_current_provider(container, 'auto_best')
                     to_ipv4, to_ipv6 = get_public_ips(proxy_host, proxy_port, proxy_user, proxy_pass)
                     logger.info(
-                        'Switched to best: %s  (%s / %s)  connect %.0fs',
+                        'Requested best: %s  (%s / %s)  connect %.0fs',
                         best_label, to_ipv4, to_ipv6, connect_secs,
                     )
                 else:
                     connect_secs = 0.0
                     to_ipv4 = to_ipv6 = None
+                from .gluetun import switch_outcome
+                outcome = switch_outcome(container, best['server'], best['filter_type'], ok and connected)
+                ok = outcome == 'connected'
+                logger.info('Switch to %s: %s', best_label, outcome)
                 _record_switch(
+                    outcome=outcome,
                     from_server=from_label,
                     to_server=best_label,
                     reason='auto_best',
@@ -2171,7 +2181,7 @@ def _do_benchmark(
                         mention_level=_mention_level,
                         alert_type='auto_switch',
                     )
-            else:
+            elif not _best_is_excluded:
                 logger.info('Already on best: %s', best_label)
                 if _notif_best:
                     cur_ipv4, cur_ipv6 = get_public_ips(proxy_host, proxy_port, proxy_user, proxy_pass)
@@ -2244,6 +2254,7 @@ def _do_benchmark(
                         _orig_sv, _orig_ft, container, compose_dir, project,
                         wg_profile=_orig_wg,
                     )
+                restored = 'failed'
                 _r_connect = 0.0
                 if _ok_r:
                     _r_conn, _r_connect = wait_for_vpn(
@@ -2255,17 +2266,20 @@ def _do_benchmark(
                     )
                     if _r_restarted:
                         logger.info('Recreated network dependents: %s', ', '.join(_r_restarted))
-                    if _r_conn:
+                    from .gluetun import switch_outcome
+                    restored = switch_outcome(container, _orig_sv, _orig_ft, _r_conn)
+                    _ok_r = restored == 'connected'
+                    if _ok_r:
                         logger.info('Gluetun restored to %s', _orig_sv)
                     else:
-                        logger.warning('Restored to %s but VPN reconnect timed out', _orig_sv)
+                        logger.warning('Restore to %s not confirmed', _orig_sv)
                 else:
                     logger.error('Restore to %s failed: %s', _orig_sv, _err_r)
                 _record_switch(
                     from_server=_drift_label,
                     to_server=format_filters(_orig_prod_filters),
                     reason='proxy_test_revert',
-                    success=_ok_r,
+                    success=_ok_r, outcome=restored,
                     connect_secs=_r_connect if _ok_r else None,
                 )
                 if _ok_r and get_setting('notif_proxy_test_revert', '1') == '1':
@@ -2568,10 +2582,10 @@ def _do_single_server(app, server_name: str, filter_type: str, *, isolated: bool
                     if restarted:
                         logger.info('Recreated network dependents: %s', ', '.join(restarted))
                     _apply_port_forwards_for_current_provider(container, 'single_server')
-                    if connected:
-                        logger.info('Gluetun now on %s', server_name)
-                    else:
-                        logger.warning('Switched to %s but VPN reconnect timed out', server_name)
+                    from .gluetun import switch_outcome
+                    outcome = switch_outcome(container, server_name, filter_type, connected)
+                    logger.info('Single test switch to %s: %s', server_name, outcome)
+                    _record_switch(None, server_name, 'single_test', outcome == 'connected', outcome=outcome)
                 else:
                     logger.error('Switch to %s failed after sidecar test: %s', server_name, err)
 
@@ -2668,16 +2682,17 @@ def _record_switch(
     to_mbps: float | None = None,
     to_ipv4: str | None = None,
     to_ipv6: str | None = None,
+    outcome: str | None = None,
 ):
     from .database import get_db
     with get_db() as db:
         db.execute(
             '''INSERT INTO switches
                (from_server, to_server, reason, success,
-                connect_secs, from_mbps, to_mbps, to_ipv4, to_ipv6)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                connect_secs, from_mbps, to_mbps, to_ipv4, to_ipv6, outcome)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
             (from_server, to_server, reason, int(success),
-             connect_secs, from_mbps, to_mbps, to_ipv4, to_ipv6),
+             connect_secs, from_mbps, to_mbps, to_ipv4, to_ipv6, outcome),
         )
 
 
@@ -3055,10 +3070,15 @@ def _run_emergency_failover(app, health_status: str) -> bool:
                         error = f'VPN still unavailable after {elapsed:.0f}s'
                         _failover_failed_servers.add(candidate['name'])
 
+        from .gluetun import switch_outcome
         target = candidate['name'] if candidate else ''
+        outcome = switch_outcome(container, target, candidate['filter_type'], ok) if candidate else 'failed'
+        if ok and outcome != 'connected':
+            error = 'Target ' + outcome
+            ok = False
         _record_switch(
             from_server=current_server, to_server=target,
-            reason='emergency_failover', success=ok,
+            reason='emergency_failover', success=ok, outcome=outcome,
             connect_secs=elapsed, to_mbps=candidate.get('avg_dl') if candidate else None,
             to_ipv4=to_ipv4, to_ipv6=to_ipv6,
         )

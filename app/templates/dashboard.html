@@ -4,6 +4,7 @@
 {% block title %}{{ t.nav_dashboard }} - Gluetun Companion{% endblock %}
 
 {% block content %}
+{% if fixed %}<div class="alert alert-warning">{{ t.fixed_target }}</div>{% endif %}
 {% from '_addresses.html' import pair %}
 <style>
   .method-sidecar { background: #f6c86e; color: #111820; }

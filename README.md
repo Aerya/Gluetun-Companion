@@ -67,6 +67,10 @@ Mise à jour des certificats et des composants TLS des images après l’inciden
 
 [Détails de l’incident](https://emudhra.we-have-a-problem.com/) · [TLS checks](security/emudhra/README.md)
 
+**Vérification des bascules**
+
+Companion compare le serveur demandé avec l’endpoint trouvé dans les journaux et le catalogue Gluetun. Les cibles non vérifiables restent distinctes des succès. Une expiration ou un serveur différent invalide la bascule. Seules les bascules confirmées déclenchent une notification de réussite.
+
 ## Fonctionnalités
 
 - benchmarks en mode sidecar ou via le proxy HTTP Gluetun ;

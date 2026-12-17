@@ -554,6 +554,15 @@ def _runtime_images():
     return runtime_images()
 
 
+def _fixed_target(container):
+    try:
+        env = get_container_env(container)
+        return (env.get('VPN_SERVICE_PROVIDER', '').lower() == 'custom'
+                or any(env.get(k) for k in ('WIREGUARD_ENDPOINT_IP', 'OPENVPN_ENDPOINT_IP')))
+    except Exception:
+        return False
+
+
 def _setup_context():
     from .gluetun import get_sidecar_host
     from .diagnostics import valid_sidecar_host
@@ -573,7 +582,7 @@ def _setup_context():
     profiles = get_vpn_profiles()
     enabled_profiles = [{'id': p['id'], 'name': p['name']} for p in profiles if p.get('enabled')]
     host = get_sidecar_host(current_app.config)
-    return dict(detected=detected, container=container,
+    return dict(fixed=_fixed_target(container), detected=detected, container=container,
                 profiles=bool(enabled_profiles), vpn_profiles=enabled_profiles, first_success=first_success,
                 servers=servers, host=host, host_valid=valid_sidecar_host(host),
                 host_explicit=bool(get_setting('sidecar_host', '') or
@@ -841,7 +850,7 @@ def dashboard():
         traffic_live = None
 
     return render_template(
-        'dashboard.html',
+        'dashboard.html', fixed=_fixed_target(container),
         traffic_live=traffic_live,
         traffic_units=_traffic_units(),
         vpn_status=vpn_status,
@@ -1521,6 +1530,11 @@ def _execute_manual_switch(server_id):
     from_label = get_active_server(container) or format_filters(get_current_filters(container))
     from_provider = get_gluetun_provider(container)
 
+    from .gluetun import switch_outcome
+    if (row['vpn_profile_id'] is None and row['filter_type'] == 'name'
+            and switch_outcome(container, row['name'], 'name', True) == 'connected'):
+        return 'already_here'
+
     # Capture the old server's IP before switching
     from_ipv4, from_ipv6 = get_public_ips(proxy_host, proxy_port, proxy_user, proxy_pass)
 
@@ -1584,7 +1598,7 @@ def _execute_manual_switch(server_id):
     with get_db() as db:
         switch_id = db.execute(
             'INSERT INTO switches (from_server, to_server, reason, success) VALUES (?, ?, ?, ?)',
-            (from_label, to_label, 'manual', int(ok)),
+            (from_label, to_label, 'manual', 0),
         ).lastrowid
     if ok:
         from .manual_switch import update_status
@@ -1662,13 +1676,18 @@ def _execute_manual_switch(server_id):
                 db.execute('UPDATE switches SET success=0 WHERE id=?', (switch_id,))
             raise RuntimeError('VPN or dependent reconnection incomplete')
 
+        outcome = switch_outcome(container, row['name'], row['filter_type'], vpn_ok)
         # Update the switch row with IPs and connection time now that we have them
         with get_db() as db:
             db.execute(
-                'UPDATE switches SET connect_secs=?, to_ipv4=?, to_ipv6=? WHERE id=?',
-                (elapsed if vpn_ok else None, to_ipv4, to_ipv6, switch_id),
+                'UPDATE switches SET outcome=?, success=?, connect_secs=?, to_ipv4=?, to_ipv6=? WHERE id=?',
+                (outcome, int(outcome == "connected"), elapsed, to_ipv4, to_ipv6, switch_id),
             )
 
+        if outcome == 'failed':
+            raise RuntimeError('Unexpected VPN server')
+        if outcome == 'unverified':
+            return outcome
         if get_setting('notif_manual_switch', '0') == '1':
             from .notify import send_switch_notification
             send_switch_notification(
@@ -2037,7 +2056,7 @@ def switches():
     if status_filter == 'ok':
         where_parts.append("sw.success = 1")
     elif status_filter == 'fail':
-        where_parts.append("sw.success = 0")
+        where_parts.append("sw.success = 0 AND sw.outcome IS NOT 'unverified'")
     if reason_filter:
         where_parts.append("sw.reason = ?")
         params.append(reason_filter)
@@ -2075,7 +2094,7 @@ def switches():
 
     total = len(rows)
     ok_count = sum(1 for r in rows if r['success'])
-    failed_count = total - ok_count
+    failed_count = sum(not row['success'] and row['outcome'] != 'unverified' for row in rows)
     gains = [
         (r['to_mbps'] or 0) - (r['from_mbps'] or 0)
         for r in rows

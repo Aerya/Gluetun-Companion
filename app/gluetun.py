@@ -382,6 +382,16 @@ def _active_info(name: str | None, source: str | None) -> dict:
     return {'name': name, 'source': source, 'verified': source == ACTIVE_SOURCE_CATALOGUE}
 
 
+def switch_outcome(container, target, filter_type, connected):
+    if not connected:
+        return 'failed'
+    info = get_active_server_info(container)
+    if filter_type != 'name' or not info['verified'] or not info['name']:
+        return 'unverified'
+    names = {name.strip().casefold() for name in target.split(',')}
+    return 'connected' if info['name'].casefold() in names else 'failed'
+
+
 def get_active_server(container_name: str) -> str | None:
     """Name of the active server, verified or not (see :func:`get_active_server_info`)."""
     return get_active_server_info(container_name)['name']
