@@ -285,3 +285,40 @@ def test_distribution_and_cycle_report(setup_app):
     assert result['median'] == 59 and result['count'] == 3 and result['deviation'] > 180
     with patch('app.routes.probe_diagnostic', return_value=('stopped', None, 'failed')):
         assert '2 · 1 · 0 · 1' in client.get('/').get_data(as_text=True)
+
+
+def test_lan_access_requires_opt_in_and_preserves_auth_boundaries(setup_app):
+    from app.database import get_setting, set_setting
+    from werkzeug.security import generate_password_hash
+    admin = signed_client(setup_app)
+    guest = setup_app.test_client()
+    path = '/api/isolated-tests'
+    assert guest.get(path).status_code == 302
+    form = dict(action='lan_access', lan_access='1', _csrf_token='test-csrf', current_password='incorrect')
+    original = generate_password_hash('sample')
+    set_setting('admin_password_hash', original)
+    admin.post('/settings', data=form)
+    assert not get_setting('lan_origin')
+    form['current_password'] = 'sample'
+    admin.post('/settings', data=form, headers={'X-Forwarded-For': '127.0.0.1'})
+    assert not get_setting('lan_origin')
+    admin.post('/settings', data=form)
+    assert guest.get(path).status_code == 200
+    assert guest.get(path, environ_overrides={'REMOTE_ADDR': 'fd00::7'}).status_code == 200
+    assert guest.get(path, environ_overrides={'REMOTE_ADDR': '203.0.113.1'}).status_code == 302
+    assert guest.get(path, base_url='http://another.example').status_code == 302
+    for header in ['Forwarded', 'X-Forwarded-For', 'X-Real-IP', 'Via']:
+        assert guest.get(path, headers={header: 'localhost'}).status_code == 302
+    with guest.session_transaction() as sess:
+        assert not sess.get('logged_in')
+        sess['_csrf_token'] = 'guest'
+    assert guest.post('/settings', data={'action': 'save_switch'}).status_code == 403
+    guest.post('/settings', data=dict(action='credentials', password='changed', _csrf_token='guest'))
+    assert get_setting('admin_password_hash') == original
+    set_setting('api_token', 'example')
+    assert guest.get('/api/v1/status').status_code == 401
+    form.pop('lan_access')
+    form['_csrf_token'] = 'guest'
+    assert guest.post('/settings', data=form).location.endswith('/login')
+    assert guest.get(path).status_code == 302
+    assert get_setting('admin_password_hash') == original

@@ -3133,7 +3133,28 @@ gotify://hostname/token">{{ cfg.apprise_urls }}</textarea>
       <h6 class="fw-bold mb-3 text-warning">
         <i class="bi bi-person-lock"></i> {{ t.set_credentials_title }}
       </h6>
-      <form method="post">
+      <form method="post" class="mb-4 border-bottom pb-3">
+        <input type="hidden" name="action" value="lan_access">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <div class="form-check form-switch">
+          <input type="checkbox" class="form-check-input" id="lan-access" name="lan_access" value="1"
+                 {{ 'checked' if cfg.lan_origin }} {{ 'disabled' if not cfg.direct_lan and not cfg.lan_origin }}>
+          <label for="lan-access">{{ t.lan_option }}</label>
+        </div>
+        <div class="form-text">{{ t.lan_warning }}</div>
+        {% if cfg.lan_origin %}<p class="text-warning">{{ t.lan_active }} · {{ cfg.lan_origin }}</p>{% endif %}
+        {% if not cfg.direct_lan %}<p>{{ t.lan_blocked }}</p>{% endif %}
+        {% if cfg.direct_lan or cfg.lan_origin %}
+        <label class="form-label mt-2" for="lan-password">{{ t.lan_password }}</label>
+        <input class="form-control mb-2" id="lan-password" name="current_password"
+               type="password" autocomplete="current-password" required>
+        <button class="btn btn-warning">{{ t.set_update }}</button>
+        {% endif %}
+      </form>
+      {% if not session.get('logged_in') %}
+      <a href="{{ url_for('main.login') }}">{{ t.lan_login }}</a>
+      {% endif %}
+      <form method="post" {{ 'hidden' if not session.get('logged_in') }}>
         <input type="hidden" name="action" value="credentials">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
 
@@ -3498,7 +3519,7 @@ if (document.readyState === 'loading') {
 
     const actionInput = form.querySelector('input[name="action"]');
     const action = actionInput ? actionInput.value : '';
-    if (!action || action === 'wg_profile_delete' || action.startsWith('openvpn_')) return;
+    if (!action || action === 'lan_access' || action === 'wg_profile_delete' || action.startsWith('openvpn_')) return;
     if (action === 'port_forward_save' || action === 'port_forward_delete') return;
 
     event.preventDefault();

@@ -86,6 +86,12 @@ All profiles can exclude servers at 50 ms jitter or 5% probe failures. Cycle ran
 
 In Servers, select several servers or choose Test only. Isolated tests use the sidecar without proxy fallback. The queue holds 200 distinct servers and clears on restart. Test and switch can change the tunnel. See the cycle report on the dashboard and the median, standard deviation and sample count in server details.
 
+**Passwordless LAN access**
+
+Under Settings → Maintenance, select Disable login on the local network and confirm with your current password. Direct LAN users at this address can then control Companion. Clear the option and confirm to require login again.
+
+Off by default. Create an account first. Scheme, hostname and port must match the activation URL. Direct private IPv4, IPv6 ULA and loopback clients qualify. Common forwarding headers require login. Proxies and NAT can hide the real client address. Use only on instances restricted to a trusted LAN. CSRF protection and the /api/v1 Bearer token still apply.
+
 ## Features
 
 - sidecar or Gluetun HTTP proxy benchmarks;
