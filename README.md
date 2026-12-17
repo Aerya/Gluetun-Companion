@@ -75,6 +75,10 @@ Companion compare le serveur demandé avec l’endpoint trouvé dans les journau
 
 En mode manuel AirVPN, vérifiez FIREWALL_VPN_INPUT_PORTS et le port d’écoute de qBittorrent. La publication Docker et FIREWALL_INPUT_PORTS sont facultatifs. Choisissez Manuel avec publication sur l’hôte pour les contrôler aussi. Le test externe reste distinct.
 
+**Diagnostic de démarrage**
+
+Dans Premiers pas, vérifiez le proxy HTTP, les droits du serveur de contrôle, les profils et le port TCP du sidecar. Un conflit Docker identifié interrompt les tests isolés avant leur lancement. Vérifiez aussi les services de l’hôte avant de choisir un port.
+
 ## Fonctionnalités
 
 - benchmarks en mode sidecar ou via le proxy HTTP Gluetun ;

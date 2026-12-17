@@ -1339,6 +1339,16 @@ def _apply_benchmark_scope(servers: list, observation: bool = False) -> list:
     return scoped
 
 
+def _port_conflict(port):
+    from .diagnostics import sidecar_bindings
+    info = sidecar_bindings(port)
+    if not info or not info['owner']:
+        return False
+    _progress_log('port_taken', port=port, owner=info['owner'])
+    logger.warning('Sidecar TCP port %d reserved by %s', port, info['owner'])
+    return True
+
+
 def _do_benchmark(
     app,
     skip_quick_check: bool = False,
@@ -1729,6 +1739,8 @@ def _do_benchmark(
         # tests then reuse the cached image instead of pulling (and deleting) it for
         # every server, which hammered the registry/DNS and made each test fail on a
         # transient DNS hiccup (→ proxy fallback → unwanted server switch).
+        if sidecar_mode and servers and _port_conflict(sidecar_port):
+            return
         if sidecar_mode and servers:
             from .gluetun import pull_sidecar_image
             pull_sidecar_image(sidecar_image)
@@ -2465,6 +2477,8 @@ def _do_single_server(app, server_name: str, filter_type: str, *, isolated: bool
         sidecar_iperf_fallback = get_setting('sidecar_iperf_fallback', '1')
         sidecar_proxy_fallback = not isolated and get_setting('sidecar_proxy_fallback', '0') == '1'
 
+        if sidecar_mode and _port_conflict(sidecar_port):
+            return
         # ── Load WireGuard profile for this server (profile-aware switch) ────
         with get_db() as _db_ss:
             _srv_row = _db_ss.execute(

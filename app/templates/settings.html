@@ -3450,9 +3450,16 @@ if (document.readyState === 'loading') {
   });
 
   // URL hash takes priority: /settings#wireguard opens the WireGuard tab directly
-  const hashTarget = window.location.hash
-    ? '#settings-' + window.location.hash.slice(1)
-    : null;
+  const focusSidecar = location.hash === '#sidecar-port';
+  if (focusSidecar) {
+    window.addEventListener('load', () => {
+      const field = document.querySelector('[name="sidecar_port"]') || document.getElementById('sidecar_mode');
+      field.closest('details')?.setAttribute('open', '');
+      field.focus();
+    });
+  }
+  const hashTarget = focusSidecar ? '#settings-measure' :
+    (location.hash ? '#settings-' + location.hash.slice(1) : null);
   const lsTarget = localStorage.getItem(storageKey);
   const target = hashTarget || lsTarget;
   if (target) {

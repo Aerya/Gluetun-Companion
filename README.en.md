@@ -74,6 +74,10 @@ Companion matches the requested server against the endpoint in Gluetun logs and 
 
 For manual AirVPN rules, check FIREWALL_VPN_INPUT_PORTS and the qBittorrent listening port. Docker publishing and FIREWALL_INPUT_PORTS are optional. Choose Manual with host publishing to require both. External reachability is tested separately.
 
+**Setup diagnostics**
+
+Open Getting started to check HTTP proxy access, control server permissions, profiles and the sidecar TCP port. Detected Docker conflicts stop isolated tests before launch. Also check host services before choosing a port.
+
 ## Features
 
 - sidecar or Gluetun HTTP proxy benchmarks;

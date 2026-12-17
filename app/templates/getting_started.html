@@ -21,6 +21,31 @@
     <p class="small text-muted mt-2">{{ t.start_import_active_hint }}</p>
     <a href="{{ url_for('main.settings') }}#wireguard">{{ t.start_create_profile_manual }}</a>
   </form>
+  <section class="card p-3 mb-3">
+    <h2 class="h5">{{ t.news_setup_title }}</h2>
+    <p>{{ t.setup_explain }}</p>
+    <div>Proxy HTTP · <span id="proxyCheck">…</span></div>
+    <div>Control Server · <span id="controlCheck">…</span></div>
+    <a href="{{ url_for('main.settings') }}#sidecar-port">{{ t.set_sidecar_port_label }} · {{ port }}</a>
+    {% if bindings and bindings.owner %}
+      <div class="alert alert-warning">{{ t.port_taken.format(port=port, owner=bindings.owner) }}
+      {% if bindings.suggestion %}{{ t.port_hint }} · {{ bindings.suggestion }}{% endif %}</div>
+    {% else %}{{ t.port_clear if bindings else t.port_unchecked }}{% endif %}
+    {% if incomplete %}
+      <a class="text-warning" href="{{ url_for('main.settings') }}#wireguard">{{ t.profiles_incomplete }} · {{ incomplete|join(', ') }}</a>
+    {% endif %}
+  </section>
+  <script>
+    fetch({{ url_for('main.setup_diagnostics')|tojson }})
+      .then(response => response.json())
+      .then(data => {
+        document.getElementById('proxyCheck').textContent = data.proxy;
+        document.getElementById('controlCheck').textContent = data.control;
+      }).catch(() => {
+        document.getElementById('proxyCheck').textContent = {{ t.probe_failed|tojson }};
+        document.getElementById('controlCheck').textContent = {{ t.control_unknown|tojson }};
+      });
+  </script>
   {% include '_setup_checklist.html' %}
 
   <details {% if setup.first_success %}open{% endif %}>

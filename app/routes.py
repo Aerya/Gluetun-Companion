@@ -630,11 +630,31 @@ def getting_started_test():
     return redirect(url_for('main.getting_started'))
 
 
+@bp.route('/getting-started/diagnostics')
+@login_required
+def setup_diagnostics():
+    from .diagnostics import control_probe
+    cfg = current_app.config
+    status, _, reason = probe_diagnostic(
+        cfg['GLUETUN_HOST'], cfg['GLUETUN_PROXY_PORT'],
+        get_setting('proxy_username') or None, get_setting('proxy_password') or None,
+    )
+    labels = get_t()
+    return jsonify(proxy=labels['pf_ok'] if status == 'running' else labels.get('probe_' + reason, labels['probe_failed']),
+                   control=labels[control_probe(cfg['GLUETUN_CONTAINER'])])
+
+
 @bp.route('/getting-started')
 @login_required
 def getting_started():
     """A plain-language setup path, also used immediately after account creation."""
-    return render_template('getting_started.html', setup=_setup_context())
+    from .diagnostics import sidecar_bindings
+    port = int(get_setting('sidecar_port', '8766'))
+    incomplete = [profile['name'] for profile in get_vpn_profiles(enabled_only=True)
+                  if profile.get('vpn_type') != 'openvpn' and not profile['sidecar_private_key']
+                  and not profile['sidecar_reuse_profile']]
+    return render_template('getting_started.html', setup=_setup_context(), port=port,
+                           bindings=sidecar_bindings(port), incomplete=incomplete)
 
 
 @bp.route('/getting-started/import-active-profile', methods=['POST'])
@@ -2349,10 +2369,16 @@ def settings():
             flash_t('flash_proxy_saved', 'success')
 
         elif action == 'sidecar':
+            port = request.form.get('sidecar_port', get_setting('sidecar_port', '8766')).strip()
+            if not (port.isascii() and port.isdecimal() and len(port) <= 5 and 1024 <= int(port) <= 65535):
+                if request.accept_mimetypes.best == 'application/json':
+                    return jsonify(ok=False, message=get_t()['port_invalid']), 400
+                flash_t('port_invalid', 'danger')
+                return redirect(url_for('main.settings', _anchor='sidecar-port'))
             set_setting('sidecar_mode',             '1' if request.form.get('sidecar_mode') else '0')
             set_setting('sidecar_image',            request.form.get('sidecar_image', '').strip()
                                                     or 'ghcr.io/aerya/gluetun-companion-sidecar:latest')
-            set_setting('sidecar_port',             request.form.get('sidecar_port', '8766').strip() or '8766')
+            set_setting('sidecar_port',             port)
             set_setting('sidecar_speedtest_method', request.form.get('sidecar_speedtest_method', 'dual'))
             set_setting('sidecar_iperf_fallback',   '1' if request.form.get('sidecar_iperf_fallback') else '0')
             set_setting('sidecar_proxy_fallback',   '1' if request.form.get('sidecar_proxy_fallback') else '0')
