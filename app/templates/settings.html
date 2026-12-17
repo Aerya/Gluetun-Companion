@@ -2523,6 +2523,7 @@
 
     {% if port_forwards %}
     <div class="d-flex flex-column gap-2 mb-3">
+      <p class="form-text">{{ t.pf_shared }}</p>
       {% for pf in port_forwards %}
       <details class="border rounded p-2" style="border-color:var(--bs-border-color)!important">
         <summary class="d-flex flex-wrap align-items-center gap-2" style="cursor:pointer">
@@ -2530,7 +2531,7 @@
           <strong>{{ pf.name }}</strong>
           <code>{{ (pf.effective_port or '—') if pf.mode == 'native' else pf.port }}/{{ pf.protocols }}</code>
           <span class="badge {{ 'bg-success' if pf.overall_state == 'ok' else ('bg-danger' if pf.overall_state == 'bad' else 'bg-secondary') }}">{{ pf.overall_label }}</span>
-          <span class="text-muted small">{{ pf.provider }} · {{ 'Natif Gluetun' if pf.mode == 'native' and lang == 'fr' else ('Gluetun native' if pf.mode == 'native' else ('Manuel' if lang == 'fr' else 'Manual')) }}</span>
+          <span class="text-muted small">{{ pf.provider }} · {{ t.pf_host if pf.mode == 'host' else 'Natif Gluetun' if pf.mode == 'native' and lang == 'fr' else ('Gluetun native' if pf.mode == 'native' else ('Manuel' if lang == 'fr' else 'Manual')) }}</span>
           {% if pf.client_name %}
           <span class="text-muted small text-truncate">{{ pf.client_name }}</span>
           {% endif %}
@@ -2589,6 +2590,7 @@
             <label class="form-label small mb-1">Mode</label>
             <select name="pf_mode" class="form-select form-select-sm">
               <option value="manual" {{ 'selected' if pf.mode == 'manual' }}>{{ 'Manuel' if lang == 'fr' else 'Manual' }}</option>
+              <option value="host" {{ 'selected' if pf.mode == 'host' }}>{{ t.pf_host }}</option>
               <option value="native" {{ 'selected' if pf.mode == 'native' }}>{{ 'Natif Gluetun' if lang == 'fr' else 'Gluetun native' }}</option>
             </select>
           </div>
@@ -2670,6 +2672,7 @@
         <div class="col-md-2">
           <select name="pf_mode" class="form-select form-select-sm">
             <option value="manual">{{ 'Manuel' if lang == 'fr' else 'Manual' }}</option>
+            <option value="host">{{ t.pf_host }}</option>
             <option value="native">{{ 'Natif Gluetun' if lang == 'fr' else 'Gluetun native' }}</option>
           </select>
         </div>

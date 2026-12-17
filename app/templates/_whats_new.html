@@ -5,6 +5,8 @@
         <h2 class="modal-title fs-5" id="whatsNewTitle">{{ t.news_title }}</h2>
       </div>
       <div class="modal-body">
+        <h3 class="fs-6">{{ t.news_ports_title }}</h3>
+        <p>{{ t.news_ports }}</p>
         <h3 class="fs-6">{{ t.news_verify_title }}</h3>
         <p>{{ t.news_verify }}</p>
         <h3 class="fs-6"><i class="bi bi-globe2 me-2 text-primary"></i>{{ t.news_ip_title }}</h3>
@@ -23,7 +25,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', () => {
   // Change this key together with the translated announcement for each release.
-  const key = 'companion_news_verify_v1';
+  const key = 'companion_news_ports_v1';
   const notice = document.getElementById('whatsNew');
   function showOnce() {
     try {

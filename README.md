@@ -71,6 +71,10 @@ Mise à jour des certificats et des composants TLS des images après l’inciden
 
 Companion compare le serveur demandé avec l’endpoint trouvé dans les journaux et le catalogue Gluetun. Les cibles non vérifiables restent distinctes des succès. Une expiration ou un serveur différent invalide la bascule. Seules les bascules confirmées déclenchent une notification de réussite.
 
+**Ports AirVPN en réseau partagé**
+
+En mode manuel AirVPN, vérifiez FIREWALL_VPN_INPUT_PORTS et le port d’écoute de qBittorrent. La publication Docker et FIREWALL_INPUT_PORTS sont facultatifs. Choisissez Manuel avec publication sur l’hôte pour les contrôler aussi. Le test externe reste distinct.
+
 ## Fonctionnalités
 
 - benchmarks en mode sidecar ou via le proxy HTTP Gluetun ;

@@ -21,7 +21,7 @@ def _pf_t():
     return get_t()
 
 
-SUPPORTED_MODES = {'manual', 'native'}
+SUPPORTED_MODES = {'manual', 'native', 'host'}
 SUPPORTED_PROTOCOLS = {'tcp', 'udp'}
 
 
@@ -100,7 +100,7 @@ def save_port_forward(data: dict) -> int:
     if mode not in SUPPORTED_MODES:
         mode = 'manual'
     port = int(data.get('port') or 0)
-    if mode == 'manual' and not (1 <= port <= 65535):
+    if mode != 'native' and not (1 <= port <= 65535):
         raise ValueError(get_t().get('pf_port_invalid', 'Port invalide.'))
     if mode == 'native':
         port = port if 1 <= port <= 65535 else 0
@@ -754,9 +754,11 @@ def inspect_port_forward(
 
     fw_vpn_ports = _parse_port_list(env.get('FIREWALL_VPN_INPUT_PORTS', '')) if env else set()
     fw_input_ports = _parse_port_list(env.get('FIREWALL_INPUT_PORTS', '')) if env else set()
+    shared_airvpn = (item.get('provider', '').lower() == 'airvpn'
+                     and (item.get('mode') or 'manual') == 'manual')
     docker_ports = (
         {proto: None for proto in protocols}
-        if native_mode else _docker_published_ports(gluetun_container, port, protocols)
+        if native_mode or shared_airvpn else _docker_published_ports(gluetun_container, port, protocols)
     )
 
     client_status = {'state': 'unknown', 'label': t.get('pf_unlinked', 'non lié')}
@@ -794,6 +796,11 @@ def inspect_port_forward(
             proto: _status(docker_ports.get(proto), proto.upper(), proto.upper())
             for proto in protocols
         }
+    if shared_airvpn:
+        optional = {'state': 'optional', 'label': t.get('pf_not_required', 'non requis')}
+        item['gluetun_input'] = optional
+        item['docker_ports'] = {proto: dict(optional, label=f"{proto.upper()} · {optional['label']}")
+                                for proto in protocols}
     item['client_status'] = client_status
     item['client_listen_port'] = client_listen_port
     item['client_error'] = client_error
