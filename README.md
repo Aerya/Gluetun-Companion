@@ -79,6 +79,10 @@ En mode manuel AirVPN, vérifiez FIREWALL_VPN_INPUT_PORTS et le port d’écoute
 
 Dans Premiers pas, vérifiez le proxy HTTP, les droits du serveur de contrôle, les profils et le port TCP du sidecar. Un conflit Docker identifié interrompt les tests isolés avant leur lancement. Vérifiez aussi les services de l’hôte avant de choisir un port.
 
+**Exclure les serveurs rouges**
+
+Tous les profils peuvent écarter un serveur dès 50 ms de gigue ou 5 % d’échecs de sonde. Le classement du cycle vérifie aussi la mesure courante. Les rotations et le secours utilisent les moyennes historiques. Sans candidat admissible, aucune cible de remplacement n’est choisie. Les tests par proxy peuvent changer le tunnel pendant la mesure.
+
 ## Fonctionnalités
 
 - benchmarks en mode sidecar ou via le proxy HTTP Gluetun ;

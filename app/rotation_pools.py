@@ -206,6 +206,8 @@ def resolve_pool_servers(pool_id: int, automatic: bool = True) -> list[dict]:
         from .server_eligibility import parse_excluded_countries, excluded_server_names
         country_codes = parse_excluded_countries(get_setting('excluded_countries', '[]'))
         candidate_names -= excluded_server_names(db, country_codes)
+        from .server_eligibility import excluded_red_servers
+        candidate_names -= excluded_red_servers()
 
         if not candidate_names:
             return []

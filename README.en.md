@@ -78,6 +78,10 @@ For manual AirVPN rules, check FIREWALL_VPN_INPUT_PORTS and the qBittorrent list
 
 Open Getting started to check HTTP proxy access, control server permissions, profiles and the sidecar TCP port. Detected Docker conflicts stop isolated tests before launch. Also check host services before choosing a port.
 
+**Exclude red servers**
+
+All profiles can exclude servers at 50 ms jitter or 5% probe failures. Cycle ranking checks current measurements too. Rotations and failover use historical averages. If no server qualifies, no replacement is selected. Proxy tests can change the tunnel during measurement.
+
 ## Features
 
 - sidecar or Gluetun HTTP proxy benchmarks;

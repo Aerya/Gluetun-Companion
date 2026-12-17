@@ -159,7 +159,8 @@ def read_policy():
 
 def history_options():
     from .database import get_setting, get_docker_event_counts
-    return dict(policy=read_policy(),
+    from .server_eligibility import excluded_red_servers
+    return dict(policy=read_policy(), excluded=excluded_red_servers(),
                 reconnects=get_docker_event_counts(days=int(get_setting('db_retention_days', '30'))),
                 penalty=float(get_setting('stability_weight', '30')))
 
@@ -178,7 +179,7 @@ def score_servers(rows, profile_key, stability, **options):
 
 
 def score_servers_detail(rows, profile_key, stability, *, policy=None, reconnects=None,
-                         penalty=30, weighted=None):
+                         penalty=30, weighted=None, excluded=None):
     """Use one scorer for historical averages and cycle measurements.
 
     Only eligible names enter scores. Details retain the reason for each exclusion.
@@ -194,6 +195,9 @@ def score_servers_detail(rows, profile_key, stability, *, policy=None, reconnect
     reasons = {}
     for row in rows:
         name = row['name']
+        if excluded and name in excluded:
+            reasons[name] = 'excluded_red'
+            continue
         st = stability.get(name) or {}
         values = dict(dl=float(row['avg_dl'] or 0), ul=float(row['avg_ul'] or 0),
                       single=float(_row_get(row, 'avg_dl_single') or 0),
@@ -237,10 +241,10 @@ def score_servers_detail(rows, profile_key, stability, *, policy=None, reconnect
         else:
             normalized[key] = _pnorm(column, invert=key in ('lat', 'jit', 'loss'))
 
-    scores, details = {}, {}
+    scores = {}
+    details = {name: {'reason': reason} for name, reason in reasons.items()}
     for name, values in raw.items():
         if name in reasons:
-            details[name] = {'reason': reasons[name]}
             continue
         components = {k: col[name] for k, col in normalized.items()}
         score = sum(weights[k] * v for k, v in components.items()) / sum(weights.values())
