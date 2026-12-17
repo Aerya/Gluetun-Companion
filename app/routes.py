@@ -20,7 +20,7 @@ from .database import (
     get_new_airvpn_servers, dismiss_new_airvpn_servers,
     get_stability_all, get_server_filtered_stats,
     get_airvpn_snapshot, update_airvpn_snapshot,
-    get_vpn_profiles, get_vpn_profile,
+    get_vpn_profiles, get_vpn_profile, assign_servers_to_profile,
     create_vpn_profile, update_vpn_profile, delete_vpn_profile,
     get_servers_without_profile,
     get_rotation_pools, get_rotation_pool,
@@ -1092,6 +1092,7 @@ def servers():
     _excluded_countries = parse_excluded_countries(
         get_setting('excluded_countries', '[]')
     )
+    _excluded_server_names = set()
     if _excluded_countries:
         with get_db() as _eligibility_db:
             _excluded_server_names = excluded_server_names(
@@ -1182,9 +1183,8 @@ def servers():
         filter_types = [r['filter_type'] for r in db.execute(
             'SELECT DISTINCT filter_type FROM servers ORDER BY filter_type'
         ).fetchall()]
-        configured_server_count = db.execute(
-            'SELECT COUNT(*) AS n FROM servers'
-        ).fetchone()['n']
+        configured = db.execute('SELECT id, name FROM servers ORDER BY id').fetchall()
+        selectable_ids = [row['id'] for row in configured if row['name'] not in _excluded_server_names]
 
     existing_names     = [r['name'] for r in rows if r['filter_type'] == 'name']
     existing_all_names = [r['name'] for r in rows]  # all filter types (for catalogue picker)
@@ -1357,7 +1357,8 @@ def servers():
         from_date=from_date, to_date=to_date,
         filter_types=filter_types,
         page=page, pages=srv_pages, total=total_servers, per_page=per_page,
-        configured_server_count=configured_server_count,
+        configured_server_count=len(configured),
+        selectable_ids=selectable_ids, filtered_ids=[row['id'] for row in rows],
         active_server=active_server,
         confidence=_confidence_all,
         stability=_display_stability,
@@ -1457,6 +1458,61 @@ def add_server():
 
     flash_t('flash_added', 'success', entry=f'{FILTER_VARS[filter_type]}={name}')
     return redirect(url_for('main.servers'))
+
+
+@bp.route('/servers/bulk', methods=['POST'])
+@login_required
+def bulk_servers():
+    from .server_eligibility import excluded_server_names, parse_excluded_countries
+
+    labels = get_t()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error=labels['bulk_invalid']), 400
+    action = data.get('action')
+    ids = data.get('ids')
+    if (action not in ('enable', 'disable', 'assign', 'delete', 'test')
+            or not isinstance(ids, list) or not ids or len(ids) > 10000
+            or any(type(i) is not int or not 0 < i < 2**63 for i in ids)):
+        return jsonify(error=labels['bulk_invalid']), 400
+    ids = list(dict.fromkeys(ids))
+    confirmed = data.get('confirmed')
+    if action == 'delete' and (type(confirmed) is not int or confirmed != len(ids)):
+        return jsonify(error=labels['bulk_invalid']), 400
+
+    with get_db() as db:
+        # Validate the entire selection and write against the same snapshot.
+        db.execute('BEGIN IMMEDIATE')
+        setting = db.execute("SELECT value FROM settings WHERE key='excluded_countries'").fetchone()
+        countries = parse_excluded_countries(setting['value'] if setting else None)
+        excluded = excluded_server_names(db, countries)
+        placeholders = ','.join('?' for _ in ids)
+        rows = db.execute(f'SELECT id, name FROM servers WHERE id IN ({placeholders})', ids)
+        selected = {row['id']: row for row in rows if row['name'] not in excluded}
+        if len(selected) != len(ids):
+            return jsonify(error=labels['bulk_stale']), 409
+
+        if action == 'assign':
+            pid = data.get('profile')
+            if (type(pid) is not int or not 0 < pid < 2**63
+                    or not db.execute('SELECT 1 FROM vpn_profiles WHERE id=?', (pid,)).fetchone()):
+                return jsonify(error=labels['flash_profile_not_found']), 400
+            assign_servers_to_profile(ids, pid, db=db)
+        elif action == 'delete':
+            # Performance history is keyed by name, independently of this list.
+            db.execute(f'DELETE FROM servers WHERE id IN ({placeholders})', ids)
+        elif action in ('enable', 'disable'):
+            db.execute(f'UPDATE servers SET enabled=? WHERE id IN ({placeholders})',
+                       [int(action == 'enable'), *ids])
+
+    if action == 'test':
+        from .test_queue import enqueue
+        if not enqueue(current_app._get_current_object(), [selected[i] for i in ids]):
+            return jsonify(error=labels['queue_invalid']), 409
+        flash_t('queue_added', 'info')
+    else:
+        flash_t('bulk_done', 'success', count=len(ids))
+    return jsonify(ok=True)
 
 
 @bp.route('/servers/toggle/<int:server_id>', methods=['POST'])

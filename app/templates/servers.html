@@ -3,11 +3,7 @@
 
 {% block content %}
 {% from '_addresses.html' import pair %}
-<form id="isolated-tests" action="{{ url_for('main.isolated_tests') }}" method="post" class="mb-2">
-  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-  <button class="btn btn-outline-info btn-sm">{{ t.queue_many }}</button>
-  <span id="queue-status" class="small" role="status"></span>
-</form>
+<div id="queue-status" class="small" role="status"></div>
 <details id="queue-history" hidden class="mb-3">
   <summary>{{ t.queue_recent }}</summary>
   <ul></ul>
@@ -494,7 +490,7 @@ refreshTestQueue();
       </div>
     </div>
   </div>
-  {% if q or type_filter or from_date or to_date or conf_filter or top_n or airvpn_bw_min or sort not in ('avg_dl', 'avg_dl_desc') %}
+  {% if q or type_filter or profile_filter or from_date or to_date or conf_filter or top_n or airvpn_bw_min or sort not in ('avg_dl', 'avg_dl_desc') %}
   <div class="col-auto">
     <a href="{{ url_for('main.servers', per_page=per_page) }}" class="btn btn-sm btn-outline-secondary">✕</a>
   </div>
@@ -505,6 +501,7 @@ refreshTestQueue();
 {# VUE TABLEAU ──────────────────────────────────────────────────────────── #}
 {# ────────────────────────────────────────────────────────────────────────── #}
 <div id="view-table">
+  {% include '_server_bulk.html' %}
   <div class="card">
     <div class="table-responsive">
       <table class="table table-hover mb-0">
@@ -615,8 +612,8 @@ refreshTestQueue();
           <tr class="{{ '' if s.enabled else 'opacity-50' }}" data-srv="{{ s.name }}"
               {% if is_active %}style="border-left:3px solid var(--bs-success)"{% endif %}>
             <td>
-              <input form="isolated-tests" class="form-check-input" type="checkbox" name="server_id"
-                     value="{{ s.id }}" aria-label="{{ t.queue_only }} · {{ s.name }}">
+              <input class="form-check-input bulk-server" type="checkbox" name="server_id"
+                     value="{{ s.id }}" aria-label="{{ t.bulk_select }} · {{ s.name }}">
               {{ server_flag(s.name) }}{{ server_provider_icon(s.name) | safe }}
               <a href="#" class="text-decoration-none"
                  onclick="openServerDrawer({{ s.name | tojson | forceescape }}, {{ s.id }}, {{ 1 if s.enabled else 0 }}); return false;"
@@ -894,7 +891,7 @@ refreshTestQueue();
   </div>
   {# ── Pagination ── #}
   {% if pages > 1 %}
-  {%- set pg_args = {'sort': sort, 'type': type_filter, 'q': q, 'from_date': from_date, 'to_date': to_date, 'per_page': per_page} %}
+  {%- set pg_args = {'sort': sort, 'type': type_filter, 'q': q, 'from_date': from_date, 'to_date': to_date, 'per_page': per_page, 'profile': profile_filter, 'conf': conf_filter, 'top_n': top_n, 'airvpn_bw_min': airvpn_bw_min} %}
   <nav class="mt-3 mb-1 d-flex justify-content-center">
     <ul class="pagination pagination-sm mb-0">
       <li class="page-item {{ 'disabled' if page == 1 }}">

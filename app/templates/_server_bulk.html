@@ -1,0 +1,152 @@
+<div class="sticky-top bg-body border rounded px-2 py-2 mb-2" id="server-bulk">
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <button class="btn btn-sm btn-outline-secondary" data-select="page">{{ t.bulk_page }}</button>
+    <button class="btn btn-sm btn-outline-secondary" data-select="filtered">{{ t.bulk_filtered }} ({{ total }})</button>
+    <button class="btn btn-sm btn-outline-secondary" data-select="all">{{ t.bulk_all }} ({{ selectable_ids|length }})</button>
+    <button class="btn btn-sm btn-outline-secondary" data-select="invert">{{ t.bulk_invert }}</button>
+    <button class="btn btn-sm btn-link" data-select="clear">{{ t.bulk_clear }}</button>
+    <strong class="small" role="status" id="bulk-count"></strong>
+  </div>
+  <div id="bulk-actions" hidden>
+    <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+      <button class="btn btn-sm btn-outline-success" data-action="enable">{{ t.bulk_enable }}</button>
+      <button class="btn btn-sm btn-outline-secondary" data-action="disable">{{ t.bulk_disable }}</button>
+      {% if vpn_profiles %}
+      <div class="input-group input-group-sm w-auto">
+        <select class="form-select" aria-label="{{ t.bulk_profile }}" id="bulk-profile">
+          <option value="">{{ t.bulk_profile }}</option>
+          {% for profile in vpn_profiles %}
+          <option value="{{ profile.id }}">{{ profile.name }}</option>
+          {% endfor %}
+        </select>
+        <button class="btn btn-outline-primary" data-action="assign" disabled>{{ t.bulk_assign }}</button>
+      </div>
+      {% endif %}
+      <button class="btn btn-sm btn-outline-info" data-action="test">{{ t.queue_many }}</button>
+      <button class="btn btn-sm btn-outline-danger ms-auto" data-action="delete">{{ t.bulk_delete }}</button>
+    </div>
+  </div>
+  <div class="text-danger small" id="bulk-error" role="alert"></div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const bar = document.getElementById('server-bulk');
+  const boxes = Array.from(document.querySelectorAll('.bulk-server'));
+  const all = new Set({{ selectable_ids|tojson }});
+  const filtered = new Set({{ filtered_ids|tojson }});
+  const page = boxes.map(box => Number(box.value));
+  const profile = document.getElementById('bulk-profile');
+  const error = document.getElementById('bulk-error');
+  const key = 'companion-server-selection';
+  const scope = {{ [q, type_filter, profile_filter, conf_filter, top_n, airvpn_bw_min, from_date, to_date]|tojson }};
+  let selected = new Set();
+  let busy = false;
+
+  // Carry selection only through explicit pagination in the same tab.
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    sessionStorage.removeItem(key);
+    if (saved && saved.url === location.href && JSON.stringify(saved.scope) === JSON.stringify(scope)) {
+      selected = new Set(saved.ids.filter(id => all.has(id)));
+    }
+  } catch {}
+  document.querySelectorAll('#view-table .page-link[href]').forEach(link => {
+    link.addEventListener('click', event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      try {
+        sessionStorage.setItem(key, JSON.stringify({url: link.href, scope, ids: [...selected]}));
+      } catch {}
+    });
+  });
+
+  function counts(message) {
+    const outside = [...selected].filter(id => !filtered.has(id)).length;
+    return message.replace('{count}', selected.size).replace('{outside}', outside);
+  }
+
+  function render() {
+    boxes.forEach(box => {
+      box.checked = selected.has(Number(box.value));
+      box.disabled = busy;
+    });
+    bar.querySelectorAll('button, select').forEach(control => control.disabled = busy);
+    if (profile) bar.querySelector('[data-action="assign"]').disabled = busy || !profile.value;
+    document.getElementById('bulk-actions').hidden = !selected.size;
+    document.getElementById('bulk-count').textContent = selected.size ? counts({{ t.bulk_count|tojson }}) : '';
+  }
+
+  boxes.forEach(box => box.addEventListener('change', () => {
+    const id = Number(box.value);
+    if (box.checked) selected.add(id);
+    else selected.delete(id);
+    error.textContent = '';
+    render();
+  }));
+  profile?.addEventListener('change', render);
+  bar.querySelectorAll('[data-select]').forEach(button => button.addEventListener('click', () => {
+    switch (button.dataset.select) {
+      case 'page': page.forEach(id => selected.add(id)); break;
+      case 'filtered': selected = new Set(filtered); break;
+      case 'all': selected = new Set(all); break;
+      case 'invert': selected = new Set([...filtered].filter(id => !selected.has(id))); break;
+      case 'clear': selected.clear(); break;
+    }
+    error.textContent = '';
+    render();
+  }));
+
+  async function apply(action) {
+    if (busy || !selected.size) return;
+    const payload = {action, ids: [...selected]};
+    if (action === 'assign') payload.profile = Number(profile.value);
+    if (action === 'delete') {
+      if (!confirm(counts({{ t.bulk_confirm|tojson }}))) return;
+      payload.confirmed = selected.size;
+    }
+    busy = true;
+    render();
+    try {
+      const response = await fetch({{ url_for('main.bulk_servers')|tojson }}, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': {{ csrf_token()|tojson }}},
+        body: JSON.stringify(payload)
+      });
+      if (response.redirected) {
+        location.assign(response.url);
+        return;
+      }
+      const result = await response.json();
+      if (!response.ok || !result.ok) {
+        error.textContent = result.error || {{ t.bulk_invalid|tojson }};
+      } else {
+        const table = document.querySelector('#view-table .table-responsive');
+        history.replaceState({...history.state, bulkScroll: window.scrollY, bulkLeft: table.scrollLeft}, '');
+        location.reload();
+        return;
+      }
+    } catch {
+      error.textContent = {{ t.bulk_stale|tojson }};
+    }
+    busy = false;
+    render();
+  }
+  bar.querySelectorAll('[data-action]').forEach(button =>
+    button.addEventListener('click', () => apply(button.dataset.action)));
+  render();
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      selected.clear();
+      busy = false;
+      render();
+    }
+  });
+  if (history.state?.bulkScroll != null) {
+    const {bulkScroll, bulkLeft, ...previous} = history.state;
+    history.replaceState(previous, '');
+    window.addEventListener('load', () => requestAnimationFrame(() => {
+      document.querySelector('#view-table .table-responsive').scrollLeft = bulkLeft;
+      window.scrollTo({top: bulkScroll, behavior: 'instant'});
+    }));
+  }
+});
+</script>
