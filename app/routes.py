@@ -1,5 +1,6 @@
 import csv
 import io
+import ipaddress
 import json
 import logging
 import threading
@@ -484,10 +485,35 @@ _airvpn_cache: dict = {'data': None, 'ts': 0.0}
 _AIRVPN_CACHE_TTL = 300  # 5 minutes
 
 
+_LAN_NETWORKS = tuple(map(ipaddress.ip_network, (
+    '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', 'fc00::/7', '::1/128',
+)))
+
+
+def _direct_lan():
+    # Forwarding headers only disqualify a request. Never trust a client-supplied IP.
+    if any(key.startswith('X-Forwarded-') or key in ('Forwarded', 'X-Real-Ip', 'Via')
+           for key in request.headers.keys()):
+        return False
+    try:
+        peer = ipaddress.ip_address(request.remote_addr or '')
+    except ValueError:
+        return False
+    if isinstance(peer, ipaddress.IPv6Address) and peer.ipv4_mapped:
+        peer = peer.ipv4_mapped
+    return any(peer in network for network in _LAN_NETWORKS)
+
+
+def _lan_access():
+    origin = get_setting('lan_origin', '')
+    return bool(origin and origin == request.host_url and _direct_lan()
+                and get_setting('admin_password_hash', ''))
+
+
 def login_required(f):
     @wraps(f)
     def wrapper(*args, **kwargs):
-        if not session.get('logged_in'):
+        if not session.get('logged_in') and not _lan_access():
             return redirect(url_for('main.login'))
         return f(*args, **kwargs)
     return wrapper
@@ -2386,7 +2412,24 @@ def settings():
             set_setting('notify_mention_level', request.form.get('notify_mention_level', 'critical'))
             flash_t('flash_notifications_saved', 'success')
 
+        elif action == 'lan_access':
+            enabled = request.form.get('lan_access') == '1'
+            password_hash = get_setting('admin_password_hash', '')
+            if not password_hash or not check_password_hash(password_hash, request.form.get('current_password', '')):
+                flash_t('flash_login_failed', 'danger')
+            elif enabled and not _direct_lan():
+                flash_t('lan_blocked', 'danger')
+            else:
+                set_setting('lan_origin', request.host_url if enabled else '')
+                flash_t('flash_settings_saved', 'success')
+                if not enabled:
+                    session.clear()
+                    return redirect(url_for('main.login'))
+            return redirect(url_for('main.settings', _anchor='maintenance'))
+
         elif action == 'credentials':
+            if not session.get('logged_in'):
+                return redirect(url_for('main.login'))
             new_user = request.form.get('username', '').strip()
             new_pass = request.form.get('password', '')
             if new_user:
@@ -2777,6 +2820,8 @@ def settings():
 
     from .server_eligibility import parse_excluded_countries
     cfg = {
+        'lan_origin': get_setting('lan_origin', ''),
+        'direct_lan': _direct_lan(),
         'interval':              get_setting('test_interval_hours', '6'),
         'schedule_mode':         get_setting('benchmark_schedule_mode', 'interval'),
         'schedule_days':         get_setting('benchmark_schedule_days', '1'),

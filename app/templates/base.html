@@ -201,9 +201,13 @@
           </button>
         </li>
         <li class="nav-item">
+          {% if session.get('logged_in') %}
           <a class="nav-link text-danger" href="{{ url_for('main.logout') }}">
             <i class="bi bi-box-arrow-right"></i> {{ t.nav_logout }}
           </a>
+          {% else %}
+          <a class="nav-link text-warning" href="{{ url_for('main.login') }}">{{ t.lan_login }}</a>
+          {% endif %}
         </li>
       </ul>
     </div>

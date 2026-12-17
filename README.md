@@ -87,6 +87,12 @@ Tous les profils peuvent écarter un serveur dès 50 ms de gigue ou 5 % d’éch
 
 Dans Serveurs, cochez plusieurs serveurs ou choisissez Tester uniquement. Les tests isolés utilisent le sidecar sans secours par proxy. La file accepte 200 serveurs distincts et se vide au redémarrage. Tester et basculer peut modifier le tunnel. Consultez le bilan du cycle sur le tableau de bord et la médiane, l’écart type et le nombre de mesures dans la fiche du serveur.
 
+**Accès local sans connexion**
+
+Dans Paramètres → Maintenance, cochez Désactiver la connexion sur le réseau local et confirmez avec le mot de passe actuel. Les accès locaux directs à cette même adresse donnent alors le contrôle de Companion. Décochez et confirmez pour rétablir la connexion obligatoire.
+
+Option désactivée par défaut. Créez votre compte avant de l’activer. Le protocole, le nom d’hôte et le port doivent correspondre à ceux de l’activation. Les clients directs IPv4 privés, IPv6 ULA et locaux sont admis. Les en-têtes de transfert usuels imposent la connexion. Un proxy ou un NAT peut masquer l’origine réelle des connexions. Réservez cette option aux instances accessibles uniquement depuis un LAN de confiance. La protection CSRF et le jeton Bearer de /api/v1 restent obligatoires pour les requêtes concernées.
+
 ## Fonctionnalités
 
 - benchmarks en mode sidecar ou via le proxy HTTP Gluetun ;
