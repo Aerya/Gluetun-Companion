@@ -107,7 +107,7 @@ def test_announcement_uses_saved_language(client, lang, browser, title, single, 
         html = client.get('/', headers={'Accept-Language': browser}).get_data(as_text=True)
     assert f'id="whatsNewTitle">{title}<' in html
     assert dismiss in html
-    assert 'companion_news_lan_v1' in html
+    assert 'companion_news_observed_v1' in html
     servers = client.get('/servers').get_data(as_text=True)
     assert single in servers
     assert 'id="whatsNew"' not in servers
@@ -174,3 +174,14 @@ def test_red_exclusion_across_profiles(client, profile):
     results[1]['packet_loss_pct'] = 5
     assert _best_result_for_active_profile(results, profile) == (None, {})
     assert 'Stabilité rouge' in client.get('/servers').get_data(as_text=True)
+
+
+def test_unverified_switch_is_distinct_in_history_and_api(client):
+    from app.scheduler import _record_switch
+    _record_switch('Old', 'PendingTarget', 'auto_best', False, outcome='unverified')
+    _record_switch('Old', 'FailedTarget', 'manual', False, outcome='failed')
+    history = client.get('/switches?status_filter=unverified').get_data(as_text=True)
+    assert 'PendingTarget' in history and 'FailedTarget' not in history
+    database.set_setting('api_token', 'dummy')
+    response = client.get('/api/v1/switches', headers={'Authorization': 'Bearer dummy'})
+    assert {row['outcome'] for row in response.json['results']} == {'failed', 'unverified'}

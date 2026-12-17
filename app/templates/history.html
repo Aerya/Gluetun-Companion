@@ -129,6 +129,7 @@
       to_prof:   {{ (sw.to_profile_name   or '') | tojson }},
       from_bw:   {{ (sw.from_airvpn_bw_max | bw_label) | tojson }},
       to_bw:     {{ (sw.to_airvpn_bw_max   | bw_label) | tojson }},
+      unverified: {{ (sw.outcome == 'unverified') | tojson }},
       ok:        {{ 1 if sw.success else 0 }},
       date:      {{ ((sw.switched_at | localtime)[:16]) | tojson }},
       ts:        {{ (sw.switched_at or '') | tojson }}
@@ -187,7 +188,9 @@
         var typeBadge = sw.type === 'manual'
           ? '<span class="badge" style="background:rgba(255,193,7,.15);color:#ffc107;border:1px solid rgba(255,193,7,.3)">' + _T.poolManual + '</span>'
           : '<span class="badge" style="background:rgba(13,202,240,.1);color:var(--bs-info);border:1px solid rgba(13,202,240,.3)">'  + _T.poolAuto   + '</span>';
-        var statusBadge = sw.ok
+        var statusBadge = sw.unverified
+          ? '<span class="badge bg-warning text-dark">' + {{ t.unverified|tojson }} + '</span>'
+          : sw.ok
           ? '<span class="badge bg-success"><i class="bi bi-check2"></i> ' + _T.success + '</span>'
           : '<span class="badge bg-danger"><i class="bi bi-x"></i> '       + _T.failure  + '</span>';
         return '<tr>' +

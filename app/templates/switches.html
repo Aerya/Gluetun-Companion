@@ -119,6 +119,7 @@
       <select name="status_filter" class="form-select form-select-sm" onchange="this.form.submit()">
         <option value=""     {{ 'selected' if not status_filter }}>{{ t.sw_filter_all }}</option>
         <option value="ok"   {{ 'selected' if status_filter == 'ok' }}>{{ t.sw_filter_ok }}</option>
+        <option value="unverified" {{ 'selected' if status_filter == 'unverified' }}>{{ t.unverified }}</option>
         <option value="fail" {{ 'selected' if status_filter == 'fail' }}>{{ t.sw_filter_fail }}</option>
       </select>
     </div>

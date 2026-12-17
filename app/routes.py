@@ -1579,7 +1579,8 @@ def _execute_manual_switch(server_id):
 
     from .gluetun import switch_outcome
     if (row['vpn_profile_id'] is None and row['filter_type'] == 'name'
-            and switch_outcome(container, row['name'], 'name', True) == 'connected'):
+            and switch_outcome(container, row['name'], 'name', True) == 'connected'
+            and probe_diagnostic(proxy_host, proxy_port, proxy_user, proxy_pass)[0] == 'running'):
         return 'already_here'
 
     # Capture the old server's IP before switching
@@ -2133,6 +2134,8 @@ def switches():
         params.append(to_date)
     if status_filter == 'ok':
         where_parts.append("sw.success = 1")
+    elif status_filter == 'unverified':
+        where_parts.append("sw.outcome = 'unverified'")
     elif status_filter == 'fail':
         where_parts.append("sw.success = 0 AND sw.outcome IS NOT 'unverified'")
     if reason_filter:
@@ -3917,7 +3920,7 @@ def api_server_detail():
             'FROM speed_tests WHERE server_name = ? AND success = 1', (name,),
         ).fetchone()
         sw = db.execute(
-            'SELECT switched_at, from_server, to_server, success '
+            'SELECT switched_at, from_server, to_server, success, outcome '
             'FROM switches '
             "WHERE to_server LIKE '%' || ? OR from_server LIKE '%' || ? "
             'ORDER BY switched_at DESC LIMIT 5', (name, name),

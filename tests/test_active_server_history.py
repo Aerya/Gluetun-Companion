@@ -25,8 +25,9 @@ def observer(tmp_path):
     app.config.update(GLUETUN_CONTAINER='gluetun', GLUETUN_HOST='gluetun',
                       GLUETUN_PROXY_PORT=8888)
     container = MagicMock(id='new-container-id')
+    container.attrs = {'State': {'Status': 'running', 'Health': {'Status': 'healthy'}}}
     with (patch('docker.from_env') as docker,
-          patch('app.gluetun.get_active_server', return_value='NewServer') as active,
+          patch('app.gluetun.get_active_server_info', return_value=dict(name='NewServer', verified=True)) as active,
           patch('app.gluetun.get_public_ips', return_value=('2.2.2.2', None)) as ips,
           patch('app.notify.send_switch_notification') as notify,
           patch('app.scheduler.manual_switch_pending', return_value=False) as pending):
@@ -78,7 +79,7 @@ def test_disabled_notification_still_records_history(observer):
 def test_initial_unchanged_or_unknown_server_is_silent(observer, previous, active):
     app, _, get_active, _, notify, _ = observer
     database.set_setting('last_observed_active_server', previous)
-    get_active.return_value = active
+    get_active.return_value = dict(name=active, verified=True)
     _check_active_server_history(app)
     assert not rows()
     notify.assert_not_called()
@@ -131,3 +132,14 @@ def test_ip_lookup_failure_still_notifies_server_change(observer):
     assert len(rows()) == 1
     assert notify.call_args.kwargs['to_ipv4'] is None
     assert notify.call_args.kwargs['to_ipv6'] is None
+
+
+@pytest.mark.parametrize('verified,health', [(False, 'healthy'), (True, 'starting'), (True, 'unhealthy')])
+def test_configured_filter_or_unhealthy_tunnel_never_creates_success(observer, verified, health):
+    app, container, active, _, notify, _ = observer
+    container.attrs['State']['Health']['Status'] = health
+    active.return_value = dict(name='NewServer', verified=verified)
+    _check_active_server_history(app)
+    assert not rows()
+    assert database.get_setting('last_observed_active_server') == 'OldServer'
+    notify.assert_not_called()

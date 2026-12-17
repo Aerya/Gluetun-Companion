@@ -299,7 +299,7 @@ def switches():
 
     with get_db() as db:
         rows = db.execute(
-            '''SELECT id, from_server, to_server, reason, success,
+            '''SELECT sw.id, from_server, to_server, reason, success, outcome,
                       connect_secs, from_mbps, to_mbps, from_ipv4, from_ipv6, to_ipv4, to_ipv6,
                       av_from.bw_max_mbps AS from_airvpn_bw_max_mbps,
                       av_to.bw_max_mbps AS to_airvpn_bw_max_mbps,

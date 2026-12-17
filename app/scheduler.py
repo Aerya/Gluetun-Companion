@@ -3121,7 +3121,7 @@ def _run_emergency_failover(app, health_status: str) -> bool:
             to_ipv4=to_ipv4, to_ipv6=to_ipv6,
         )
 
-        if get_setting('notif_failover', '1') == '1':
+        if outcome != 'unverified' and get_setting('notif_failover', '1') == '1':
             common = {
                 'discord_url': get_setting('discord_webhook_url') or None,
                 'apprise_urls': get_setting('apprise_urls') or None,
@@ -3207,21 +3207,27 @@ def _check_active_server_history(app) -> None:
     """Reconcile the real Gluetun endpoint with display state and switch history."""
     with app.app_context():
         from .database import get_db, get_setting, set_setting
-        from .gluetun import get_active_server, get_public_ips
+        from .gluetun import get_active_server_info, get_public_ips
 
         # During a benchmark the production tunnel may move through candidates.
         # Reconcile only its final state once the cycle has finished.
         if get_setting('benchmark_running', '0') == '1' or manual_switch_pending():
             return
         container_name = app.config['GLUETUN_CONTAINER']
-        active = get_active_server(container_name)
-        if not active:
+        info = get_active_server_info(container_name)
+        active = info['name']
+        if not active or not info['verified']:
             return
         try:
             import docker
-            container_id = docker.from_env().containers.get(container_name).id
+            container = docker.from_env().containers.get(container_name)
+            container_id = container.id
+            state = container.attrs.get('State') or {}
+            health = (state.get('Health') or {}).get('Status')
+            if state.get('Status') != 'running' or health not in (None, 'healthy'):
+                return
         except Exception:
-            container_id = ''
+            return
 
         previous = get_setting('last_observed_active_server', '').strip()
         previous_id = get_setting('last_observed_gluetun_id', '').strip()
@@ -3262,9 +3268,13 @@ def _check_active_server_history(app) -> None:
                 )
             except Exception:
                 ipv4 = ipv6 = None
+            if health is None and not (ipv4 or ipv6):
+                return
+            if manual_switch_pending() or get_setting('benchmark_running', '0') == '1':
+                return
             reason = 'external_recreate' if previous_id and container_id != previous_id else 'vpn_reconnect'
             _record_switch(
-                from_server=previous, to_server=active, reason=reason, success=True,
+                from_server=previous, to_server=active, reason=reason, success=True, outcome='connected',
                 to_ipv4=ipv4, to_ipv6=ipv6,
             )
             logger.info(
