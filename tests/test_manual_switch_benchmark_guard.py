@@ -175,7 +175,7 @@ class ManualSwitchPriorityTest(unittest.TestCase):
                 CREATE TABLE vpn_profiles (id INTEGER PRIMARY KEY, provider TEXT);
                 CREATE TABLE switches (
                     id INTEGER PRIMARY KEY, from_server TEXT, to_server TEXT,
-                    reason TEXT, success INTEGER, connect_secs REAL,
+                    reason TEXT, outcome TEXT, success INTEGER, connect_secs REAL,
                     to_ipv4 TEXT, to_ipv6 TEXT);
             """)
         self.app.config.update(GLUETUN_CONTAINER='vpn', COMPOSE_DIR='/compose')
@@ -183,6 +183,7 @@ class ManualSwitchPriorityTest(unittest.TestCase):
             with ExitStack() as stack:
                 mocks = {}
                 for name, value in {
+                    'app.gluetun.get_active_server_info': {'verified': False, 'name': None},
                     'app.routes.get_active_server': 'Previous',
                     'app.routes.get_gluetun_provider': 'airvpn',
                     'app.routes.get_public_ips': (None, None),
@@ -202,7 +203,7 @@ class ManualSwitchPriorityTest(unittest.TestCase):
                 manual.submit_switch(self.app, 1, 'Chosen', routes._execute_manual_switch)
                 self.threads[-1].join(3)
                 self.assertEqual(manual.status()['state'],
-                                 'connected' if vpn_ok and dependents else 'reconnect_failed')
+                                 'unverified' if vpn_ok and dependents else 'reconnect_failed')
                 mocks['app.routes.restart_network_dependents'].assert_called_once()
                 self.assertFalse(scheduler._lock.locked())
 

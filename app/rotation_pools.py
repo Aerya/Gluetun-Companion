@@ -513,19 +513,24 @@ def do_pool_rotation(pool_id: int, app, manual: bool = False) -> dict:
     except Exception as _pf_exc:
         logger.warning('Pool rotation [%d]: port forward apply failed: %s', pool_id, _pf_exc)
 
+    from .gluetun import switch_outcome
+    outcome = switch_outcome(container, server['name'], server['filter_type'], vpn_up)
     # Record switch — IPs/to_mbps added via UPDATE once the bench completes
     switch_id: int | None = None
     with get_db() as db:
         switch_id = db.execute(
             '''INSERT INTO switches
                (from_server, to_server, reason, success,
-                connect_secs, from_mbps, from_ipv4, from_ipv6)
-               VALUES (?, ?, ?, 1, ?, ?, ?, ?)''',
+                connect_secs, from_mbps, from_ipv4, from_ipv6, outcome)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
             (from_server, server['name'],
              f'pool_rotation:{pool["name"]}:{"manual" if manual else "auto"}',
-             _elapsed if vpn_up else None,
-             from_mbps, from_ipv4, from_ipv6),
+             int(outcome == "connected"), _elapsed if vpn_up else None,
+             from_mbps, from_ipv4, from_ipv6, outcome),
         ).lastrowid
+
+    if outcome != 'connected':
+        return {'ok': False, 'server': server['name'], 'dl_mbps': None, 'error': outcome}
 
     # ── Optional quick bench ─────────────────────────────────────────────
     dl_mbps: float | None  = None

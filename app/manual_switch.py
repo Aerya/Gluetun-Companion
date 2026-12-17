@@ -79,8 +79,8 @@ def _run(app, server_id, execute):
                 update_status('timeout')
                 return
             update_status('switching')
-            execute(server_id)
-            update_status('connected')
+            result = execute(server_id)
+            update_status(result if isinstance(result, str) else 'connected')
     except Exception:
         logger.exception('Manual switch failed')
         with app.app_context():

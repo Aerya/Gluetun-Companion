@@ -66,6 +66,10 @@ Update image trust stores and TLS components following the eMudhra incident. Che
 
 [Incident details](https://emudhra.we-have-a-problem.com/) · [TLS checks](security/emudhra/README.md)
 
+**Switch verification**
+
+Companion matches the requested server against the endpoint in Gluetun logs and its catalogue. Unverified targets are listed separately. A timeout or a different server fails the switch. Only confirmed switches trigger success notifications.
+
 ## Features
 
 - sidecar or Gluetun HTTP proxy benchmarks;
