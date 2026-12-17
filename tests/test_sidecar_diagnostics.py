@@ -225,3 +225,24 @@ def test_countdown_is_exposed_only_while_benchmark_runs(setup_app):
             assert _benchmark_progress()['settle_remaining'] == 180
             set_setting('benchmark_running', '0')
             assert _benchmark_progress()['settle_remaining'] == 0
+
+
+def test_stopped_container_reserves_sidecar_port():
+    from types import SimpleNamespace
+    from app.diagnostics import sidecar_bindings
+    container = SimpleNamespace(labels={}, name='library', attrs={'HostConfig': {'PortBindings': {
+        '80/tcp': [{'HostPort': '8766'}, {'HostPort': '8767'}]}}})
+    with patch('docker.from_env') as docker:
+        listing = docker.return_value.containers.list
+        listing.return_value = [container]
+        assert sidecar_bindings(8766) == dict(owner='library', suggestion=8768)
+        listing.assert_called_once_with(all=True)
+
+
+def test_control_refusal_has_no_response_body():
+    from app.diagnostics import control_probe
+    with patch('app.port_forwarding._gluetun_control_url_candidates', return_value=['http://vpn']), \
+         patch('app.database.get_setting', return_value='dummy'), patch('requests.get') as get:
+        get.return_value.status_code = 401
+        assert control_probe('vpn') == 'pf_control_auth_required'
+        assert get.call_args.kwargs['allow_redirects'] is False

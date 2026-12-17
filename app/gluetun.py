@@ -2074,6 +2074,8 @@ def create_test_gluetun(
                     sidecar_port, _SIDECAR_API_PORT)
         return True, None
     except Exception as exc:
+        if any(reason in str(exc).lower() for reason in ('already allocated', 'address already in use')):
+            return False, f'TCP {sidecar_port} busy. Settings → Sidecar API port'
         return False, str(exc)
 
 
