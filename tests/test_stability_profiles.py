@@ -107,7 +107,7 @@ def test_announcement_uses_saved_language(client, lang, browser, title, single, 
         html = client.get('/', headers={'Accept-Language': browser}).get_data(as_text=True)
     assert f'id="whatsNewTitle">{title}<' in html
     assert dismiss in html
-    assert 'companion_news_observed_v1' in html
+    assert 'companion_news_bulk_v1' in html
     servers = client.get('/servers').get_data(as_text=True)
     assert single in servers
     assert 'id="whatsNew"' not in servers

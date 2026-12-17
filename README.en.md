@@ -92,6 +92,12 @@ Under Settings → Maintenance, select Disable login on the local network and co
 
 Off by default. Create an account first. Scheme, hostname and port must match the activation URL. Direct private IPv4, IPv6 ULA and loopback clients qualify. Common forwarding headers require login. Proxies and NAT can hide the real client address. Use only on instances restricted to a trusted LAN. CSRF protection and the /api/v1 Bearer token still apply.
 
+**Bulk server actions**
+
+In Servers, check the servers you want to keep and invert the selection to remove the rest in one go. You can also enable, disable, assign a VPN profile or queue isolated tests. Removing servers keeps their measurements.
+
+Select all includes servers outside the filters, except those in excluded countries. Filtered results and Invert filtered selection apply across all pages of the current filter. Selections follow pagination. The counter shows how many selected servers are outside the filters before confirmation. Isolated tests use the 200-server queue. After removal, measurements stay associated with the server name for the configured retention period.
+
 **Switch history**
 
 Monitoring ignores names inferred from Gluetun filters. Filter unverified targets in Switches. The /api/v1/switches API adds outcome alongside success. Older entries may have a null value.

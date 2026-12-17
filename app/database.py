@@ -1306,17 +1306,18 @@ def get_servers_without_profile() -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def assign_servers_to_profile(server_ids: list[int], profile_id: int) -> int:
+def assign_servers_to_profile(server_ids: list[int], profile_id: int, *, db=None) -> int:
     """Set vpn_profile_id for the given server ids.  Returns number of rows updated."""
     if not server_ids:
         return 0
+    if db is None:
+        with get_db() as connection:
+            return assign_servers_to_profile(server_ids, profile_id, db=connection)
     placeholders = ','.join('?' * len(server_ids))
-    with get_db() as db:
-        cur = db.execute(
-            f'UPDATE servers SET vpn_profile_id = ? WHERE id IN ({placeholders})',
-            [profile_id, *server_ids],
-        )
-    return cur.rowcount
+    return db.execute(
+        f'UPDATE servers SET vpn_profile_id = ? WHERE id IN ({placeholders})',
+        [profile_id, *server_ids],
+    ).rowcount
 
 
 # ---------------------------------------------------------------------------

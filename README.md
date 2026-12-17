@@ -93,6 +93,12 @@ Dans Paramètres → Maintenance, cochez Désactiver la connexion sur le réseau
 
 Option désactivée par défaut. Créez votre compte avant de l’activer. Le protocole, le nom d’hôte et le port doivent correspondre à ceux de l’activation. Les clients directs IPv4 privés, IPv6 ULA et locaux sont admis. Les en-têtes de transfert usuels imposent la connexion. Un proxy ou un NAT peut masquer l’origine réelle des connexions. Réservez cette option aux instances accessibles uniquement depuis un LAN de confiance. La protection CSRF et le jeton Bearer de /api/v1 restent obligatoires pour les requêtes concernées.
 
+**Actions groupées sur les serveurs**
+
+Dans Serveurs, cochez les serveurs à conserver puis inversez la sélection pour retirer les autres en une fois. Vous pouvez aussi activer, désactiver, attribuer un profil VPN ou lancer des tests isolés. La suppression conserve les mesures.
+
+Tout sélectionner inclut les serveurs hors filtre, sauf ceux des pays exclus. Résultats filtrés et Inverser les résultats filtrés portent sur toutes les pages du filtre courant. La sélection suit la pagination. Le compteur précise combien de serveurs sont hors filtre avant confirmation. Les tests isolés utilisent la file de 200 serveurs. Après une suppression, les mesures restent liées au nom du serveur pendant la durée de conservation configurée.
+
 **Historique des bascules**
 
 La surveillance ignore les noms déduits des filtres Gluetun. Dans Bascules, un filtre permet de retrouver les cibles dont l’identité reste à confirmer. L’API /api/v1/switches fournit le champ outcome en complément de success. Les anciennes lignes peuvent avoir une valeur nulle.
