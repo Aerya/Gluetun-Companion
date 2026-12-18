@@ -47,6 +47,23 @@
   </div>
   <div class="text-muted mb-2" style="font-size:.74rem" data-trf="sum-bench"></div>
 
+  <section class="mb-3 border rounded p-3" data-trf="apps" hidden>
+    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
+      <h5 class="fs-6 mb-0">{{ t.apps_title }}</h5>
+      <small data-trf="apps-status" role="status"></small>
+    </div>
+    <div class="table-responsive mt-2">
+      <table class="table table-sm align-middle mb-1 small">
+        <thead><tr>
+          <th>{{ t.apps_name }}</th><th>{{ t.apps_transport }}</th>
+          <th class="text-end">↓ {{ t.trf_download }}</th><th class="text-end">↑ {{ t.trf_upload }}</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <small class="text-muted">{{ t.apps_note }}</small>
+  </section>
+
   <div data-trf="rate-wrap" class="mb-3">
     <div class="fw-semibold mb-1" style="font-size:.85rem" data-trf="rate-title">{{ t.trf_chart_rate }}</div>
     <div class="trf-history-chart"><canvas data-trf="rate-chart"></canvas></div>
@@ -62,7 +79,7 @@
   <ul class="text-muted mb-0 mt-2 ps-3" style="font-size:.72rem">
     <li data-trf="since-note"></li>
     <li>{{ t.trf_gap_hint }}</li>
-    <li>{{ t.trf_per_container_hint }}</li>
+    <li data-trf="apps-hint">{{ t.trf_per_container_hint }}</li>
   </ul>
 </div>
 {% endblock %}

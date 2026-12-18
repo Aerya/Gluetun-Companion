@@ -288,7 +288,25 @@ Les tâches automatiques déjà en attente cèdent la priorité. Si le verrou re
 
 Le bloc **Trafic VPN en direct** du tableau de bord et la page **Trafic** affichent ce qui passe réellement dans le tunnel du Gluetun principal : débits descendant et montant, volumes reçus et envoyés (dernière heure, jour, mois, cumul), serveur, fournisseur, protocole et interface. L’historique couvre le temps réel, 1 h, 24 h, 7 j, 30 j et les mois. Ces mesures sont distinctes des benchmarks.
 
-**Méthode.** Companion lit `/proc/net/dev` dans Gluetun via `docker exec cat` (lecture seule, sans shell ni privilège). L’interface est `VPN_INTERFACE` si elle est définie, sinon `tun0`, puis `wg0`. Les conteneurs en `network_mode: service:gluetun` partagent ce tunnel : leur trafic est compté une fois, au total, sans répartition par conteneur. Seul le contenu des compteurs réseau est lu, jamais celui des communications.
+**Méthode.** Companion lit `/proc/net/dev` dans Gluetun via `docker exec cat` (lecture seule, sans shell ni privilège). L’interface est `VPN_INTERFACE` si elle est définie, sinon `tun0`, puis `wg0`. Les conteneurs en `network_mode: service:gluetun` partagent ce tunnel : leur trafic est compté une fois, au total par défaut. Seul le contenu des compteurs réseau est lu, jamais celui des communications.
+
+**Détail facultatif par application (eBPF)**
+
+Pour identifier les conteneurs qui téléchargent et envoient des données via le VPN, ouvrez **Paramètres → Trafic VPN** et activez le suivi puis le détail par conteneur. Le détail est désactivé par défaut. Le collecteur est intégré à Companion. Il ne nécessite aucun autre conteneur ni port.
+
+Avant l’activation, ajoutez ces éléments au service Companion existant dans Compose, en conservant ses autres volumes et permissions. Recréez uniquement Companion.
+
+```yaml
+    cap_add: [BPF, NET_ADMIN]
+    volumes:
+      - /sys/fs/cgroup:/host-cgroup:ro
+```
+
+Ces droits supplémentaires s’appliquent au conteneur entier, même lorsque la case est décochée. Pour les retirer, supprimez ces ajouts puis recréez Companion. Ne passez pas en mode privilégié. L’hôte doit être le même que celui de Gluetun, avec cgroups v2, les liens eBPF de type cgroup et les chemins Docker standard (systemd ou cgroupfs, 128 conteneurs maximum). Le client Docker du suivi doit aussi pouvoir lister les conteneurs. Le proxy dédié limité aux opérations sur Gluetun décrit ci-dessous ne le permet pas. En cas d’incompatibilité, les totaux du tunnel continuent à fonctionner.
+
+Dans **Trafic**, choisissez une période pour afficher les volumes estimés par nom de conteneur et par transport (TCP, UDP, autres). Les conteneurs partageant directement le réseau de Gluetun sont détectés toutes les 30 secondes. Les clients du proxy sont regroupés sous Gluetun. Le trafic transféré par une passerelle, les périodes sans collecte et les différences de comptage peuvent apparaître en volume non attribué ou en excédent. Les totaux de l’interface restent la référence. Aucun domaine, adresse de destination ou contenu des paquets n’est enregistré.
+
+Désactiver l’option arrête la collecte et masque le détail. Les volumes déjà mesurés restent en base par minute (48 h), par jour (rétention configurée) et par mois. La remise à zéro du trafic efface aussi ce détail.
 
 **Fiabilité.** Une reconnexion, un changement de serveur ou un redémarrage de Gluetun remet les compteurs de l’interface à zéro : Companion le détecte, sans pic ni débit négatif. Les volumes sont persistés et survivent aux redémarrages de Companion. Aucun historique n’est inventé avant l’activation. Après une interruption de la collecte, le volume manquant est réparti uniformément sur la période, sans débit instantané. Les sondes de Companion qui passent par le proxy HTTP de Gluetun sont elles aussi comptées.
 

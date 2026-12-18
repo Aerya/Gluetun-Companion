@@ -59,7 +59,19 @@ RUN go mod edit -require=github.com/containerd/containerd/v2@v2.2.5 \
          -ldflags "-w -X github.com/docker/compose/v5/internal.Version=${COMPOSE_VERSION}" \
          -o /out/docker-compose ./cmd
 
-# Stage 4 — image finale
+# Collecteur facultatif. Seul le binaire statique rejoint Companion.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS traffic-bin
+ARG TARGETARCH
+RUN apk add --no-cache clang linux-headers libbpf-dev
+WORKDIR /src
+COPY traffic-agent/go.mod traffic-agent/go.sum ./
+RUN go mod download
+COPY traffic-agent/ ./
+RUN clang -target bpfel -O2 -g -c bpf/count.c -o count.o \
+    && CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:-amd64}" \
+       go build -trimpath -ldflags="-s -w" -o /gc-count .
+
+# Image finale
 FROM python:3.15-slim
 
 # eMudhra: refresh the OS trust store for this security update.
@@ -73,6 +85,8 @@ COPY --from=docker-bin /out/docker-cli /usr/local/bin/docker
 
 # Plugin docker compose recompilé depuis la source avec les dépendances patchées.
 COPY --from=compose-bin /out/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+
+COPY --from=traffic-bin /gc-count /usr/local/bin/gc-count
 
 WORKDIR /app
 COPY requirements.txt .

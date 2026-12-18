@@ -57,7 +57,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from . import docker_exec
+from . import docker_exec, traffic_apps
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,7 @@ _VPN_IFACE_PREFIXES = ('tun', 'wg', 'tap')
 
 SETTING_DEFAULTS: dict[str, str] = {
     'traffic_monitor_enabled': '1',
+    'traffic_apps_enabled': '0',
     'traffic_monitor_interval': str(DEFAULT_INTERVAL_SECS),
     'traffic_hourly_retention_days': str(DEFAULT_HOURLY_RETENTION_DAYS),
     'traffic_daily_retention_days': str(DEFAULT_DAILY_RETENTION_DAYS),
@@ -98,6 +99,12 @@ SETTING_DEFAULTS: dict[str, str] = {
 }
 
 SCHEMA = '''
+    CREATE TABLE IF NOT EXISTS vpn_traffic_apps (
+        period TEXT, bucket TEXT, name TEXT, proxy INTEGER,
+        tcp_rx INTEGER, tcp_tx INTEGER, udp_rx INTEGER, udp_tx INTEGER,
+        other_rx INTEGER, other_tx INTEGER,
+        PRIMARY KEY(period, bucket, name, proxy)
+    );
     CREATE TABLE IF NOT EXISTS vpn_traffic_state (
         id          INTEGER PRIMARY KEY CHECK (id = 1),
         version     INTEGER NOT NULL DEFAULT 0,
@@ -537,6 +544,8 @@ class TrafficMonitor:
         self._version: int = 0
         self._loaded = False
         self._pending: dict[int, list] = {}
+        self._app_pending = {}
+        self._apps = traffic_apps.AppMeter()
         self._pending_since_flush = False
         self._last_flush = 0.0
         self._last_purge = 0.0
@@ -596,12 +605,14 @@ class TrafficMonitor:
             if not self._loaded:
                 return True
             pending = self._pending
+            apps = self._app_pending
             prev = self._prev
             version = self._version
             dirty = self._pending_since_flush
             if not dirty and not pending:
                 return True
             self._pending = {}
+            self._app_pending = {}
             self._pending_since_flush = False
         try:
             with get_db() as db:
@@ -621,6 +632,8 @@ class TrafficMonitor:
                 if cur.rowcount != 1:
                     raise _Conflict()
                 self._write_aggregates(db, pending, now, prev)
+                if apps:
+                    traffic_apps.persist(db, apps)
         except _Conflict:
             logger.warning(
                 'VPN traffic: persisted counters changed concurrently — '
@@ -634,6 +647,8 @@ class TrafficMonitor:
         except Exception as exc:
             logger.warning('VPN traffic: flush failed (%s) — will retry', exc)
             with self._lock:
+                for key, counts in apps.items():
+                    traffic_apps.add(self._app_pending, key, counts)
                 for bucket, slot in pending.items():
                     self._merge_slot(self._pending, bucket, slot)
                 self._pending_since_flush = True
@@ -726,6 +741,11 @@ class TrafficMonitor:
             DEFAULT_DAILY_RETENTION_DAYS, 0, 36500,
         )
         with get_db() as db:
+            db.execute("DELETE FROM vpn_traffic_apps WHERE period='minute' AND bucket < ?",
+                       (str(int(now - MINUTE_RETENTION_SECS)),))
+            if daily_days > 0:
+                db.execute("DELETE FROM vpn_traffic_apps WHERE period='day' AND bucket < ?",
+                           (local_day(now - daily_days * 86400),))
             db.execute('DELETE FROM vpn_traffic_minute WHERE bucket < ?',
                        (int(now - MINUTE_RETENTION_SECS),))
             db.execute('DELETE FROM vpn_traffic_hour WHERE bucket < ?',
@@ -804,12 +824,20 @@ class TrafficMonitor:
         now = self.clock()
         interval = self.interval()
         if not self.enabled():
+            self._apps.close()
             self._on_disabled()
             return max(interval, 10)
         if now < self._retry_at:
             return min(self._retry_at - now, interval * 6)
         reading = self.reader.read(self.container_name)
-        delta = self.process(reading, now, interval, bench=self._benchmark_active())
+        samples = {}
+        if reading.state == 'ok' and self._setting('traffic_apps_enabled') == '1':
+            samples = self._apps.sample(self.reader, reading)
+        else:
+            self._apps.close()
+        with self._lock:
+            delta = self.process(reading, now, interval, bench=self._benchmark_active())
+            traffic_apps.record(self._app_pending, delta, samples)
         if reading.state == 'forbidden':
             self._retry_at = now + FORBIDDEN_RETRY_SECS
             logger.warning(
@@ -853,7 +881,7 @@ class TrafficMonitor:
         with self._lock:
             with get_db() as db:
                 for table in ('vpn_traffic_minute', 'vpn_traffic_hour',
-                              'vpn_traffic_day', 'vpn_traffic_month'):
+                              'vpn_traffic_day', 'vpn_traffic_month', 'vpn_traffic_apps'):
                     db.execute(f'DELETE FROM {table}')
                 db.execute(
                     'UPDATE vpn_traffic_totals SET rx_bytes = 0, tx_bytes = 0, '
@@ -868,6 +896,7 @@ class TrafficMonitor:
             self._version = int(row['version'])
             self._prev = None
             self._pending = {}
+            self._app_pending = {}
             self._pending_since_flush = False
             self._buffer.clear()
             self._status.rx_rate = self._status.tx_rate = None
@@ -904,6 +933,7 @@ class TrafficMonitor:
                 delay = ERROR_RETRY_SECS
             self._wake.wait(max(1.0, delay))
             self._wake.clear()
+        self._apps.close()
         self.flush()
 
     # ── read side ──
@@ -1147,6 +1177,10 @@ class TrafficMonitor:
                 summary['peak_tx'] = _max(summary['peak_tx'], _max(p.get('peak_tx'), p.get('tx_rate')))
         summary['total'] = summary['rx'] + summary['tx']
         out['summary'] = summary
+        if self.enabled() and self._setting('traffic_apps_enabled') == '1':
+            with self._lock:
+                out['apps'] = traffic_apps.breakdown(
+                    range_key, src, self._app_pending, summary, self._apps.status)
         return out
 
     def prometheus_snapshot(self) -> dict:

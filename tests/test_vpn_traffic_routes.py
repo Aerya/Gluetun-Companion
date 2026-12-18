@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from app import database
@@ -90,6 +91,43 @@ class TrafficRoutesTest(unittest.TestCase):
             self.reader.push(reading)
             self.monitor.tick()
             self.clock.advance(step)
+
+    def test_application_traffic_opt_in_persistence_and_reset(self):
+        meter = self.monitor._apps
+        with patch.object(meter, 'sample', return_value={
+            ('app', False): [300, 240, 100, 0, 0, 0],
+            ('gluetun', True): [50, 0, 0, 0, 0, 0],
+        }) as sample:
+            self.feed(ok(0, 0))
+            sample.assert_not_called()
+            self.assertNotIn('apps', self.monitor.history('live'))
+            self._post_settings(action='vpn_traffic', traffic_monitor_enabled='1',
+                                traffic_apps_enabled='1')
+            self.feed(ok(500, 200))
+            self.assertEqual(sample.call_count, 1)
+            live = self.monitor.history('live')['apps']
+            self.assertEqual((live['rx'], live['tx']), (50, -40))
+            self.assertEqual([x['protocol'] for x in live['rows']], ['TCP', 'UDP', 'TCP'])
+            self.assertTrue(live['rows'][-1]['proxy'])
+            self.assertTrue(self.monitor.flush())
+            for key in ('live', '1h', '24h', '7d', '30d', 'months'):
+                self.assertEqual(self.monitor.history(key)['apps'], live)
+            self.monitor.reset()
+            self.assertEqual(self.monitor.history('months')['apps']['rows'], [])
+            self._post_settings(action='vpn_traffic', traffic_monitor_enabled='1')
+            self.feed(ok(800, 900))
+            self.assertEqual(sample.call_count, 1)
+            self.assertNotIn('apps', self.monitor.history('live'))
+
+    def test_no_cgroup_mount_keeps_totals(self):
+        database.set_setting('traffic_apps_enabled', '1')
+        with patch('app.traffic_apps.ROOT', Path(self._tmp.name)):
+            self.feed(ok(50, 20), ok(150, 70))
+            history = self.monitor.history('live')
+            self.assertEqual(history['apps']['status'], 'mount')
+            self.assertEqual(history['summary']['rx'], 100)
+            self.assertEqual(history['summary']['tx'], 50)
+            self.assertIsNone(self.monitor._apps.proc)
 
     def test_live_and_history_require_login(self):
         anon = self.app.test_client()

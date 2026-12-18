@@ -374,6 +374,59 @@
     return d.toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' });
   }
 
+  function renderApps(root, apps) {
+    const panel = root.querySelector('[data-trf="apps"]');
+    panel.hidden = !apps;
+    root.querySelector('[data-trf="apps-hint"]').hidden = !!apps;
+    const body = panel.querySelector('tbody');
+    body.replaceChildren();
+    if (!apps) return;
+    const status = panel.querySelector('[data-trf="apps-status"]');
+    status.textContent = tr('apps_' + apps.status);
+    status.className = apps.status === 'active' ? 'text-success' : 'text-warning';
+
+    function row(name, protocol, rx, tx, detail) {
+      const line = body.insertRow();
+      if (detail) line.className = 'text-body-secondary';
+      const label = line.insertCell();
+      label.textContent = name;
+      label.className = 'text-break' + (detail ? '' : ' fw-semibold');
+      line.insertCell().textContent = protocol;
+      for (const [value, color] of [[rx, 'trf-rx'], [tx, 'trf-tx']]) {
+        const cell = line.insertCell();
+        cell.className = 'text-end text-nowrap ' + color;
+        cell.textContent = fmtBytes(value);
+      }
+    }
+
+    const groups = new Map();
+    for (const item of apps.rows) {
+      const label = item.name + (item.proxy ? ' (' + tr('apps_proxy') + ')' : '');
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(item);
+    }
+    for (const [name, entries] of groups) {
+      const multi = entries.length > 1;
+      if (multi) {
+        const sum = key => entries.reduce((acc, item) => acc + item[key], 0);
+        row(name, 'Σ', sum('rx'), sum('tx'));
+      }
+      for (const item of entries) {
+        const protocol = item.protocol === 'other' ? tr('apps_other') : item.protocol;
+        row(multi ? '' : name, protocol, item.rx, item.tx, multi);
+      }
+    }
+    if (!groups.size) {
+      const cell = body.insertRow().insertCell();
+      cell.colSpan = 4;
+      cell.textContent = tr('apps_empty');
+    }
+    if (apps.rx > 0 || apps.tx > 0)
+      row(tr('apps_missing'), '—', Math.max(0, apps.rx), Math.max(0, apps.tx));
+    if (apps.rx < 0 || apps.tx < 0)
+      row(tr('apps_excess'), '—', Math.max(0, -apps.rx), Math.max(0, -apps.tx));
+  }
+
   function initHistory(root) {
     if (!root) return;
     let rateCh = null, volCh = null, liveTimer = null;
@@ -402,6 +455,7 @@
           if (current !== range) return;   // a newer range was selected meanwhile
           UNITS = h.units || UNITS;
           destroy();
+          renderApps(root, h.apps);
           const s = h.summary || {};
           setText(root, '[data-trf="sum-rx"]', fmtBytes(s.rx));
           setText(root, '[data-trf="sum-tx"]', fmtBytes(s.tx));

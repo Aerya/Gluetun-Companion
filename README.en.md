@@ -287,7 +287,25 @@ Already queued automatic jobs yield to manual intent. If the lock remains busy f
 
 The dashboard's **Live VPN traffic** block and the **Traffic** page show what actually goes through the main Gluetun tunnel: download and upload rates, received and sent volumes (last hour, today, this month, all time), server, provider, protocol and interface. History covers live, 1 h, 24 h, 7 d, 30 d and months. These measurements are separate from benchmarks.
 
-**Method.** Companion reads `/proc/net/dev` inside Gluetun with `docker exec cat` (read-only, no shell, no privileges). The interface is `VPN_INTERFACE` when set, otherwise `tun0`, then `wg0`. Containers using `network_mode: service:gluetun` share this tunnel: their traffic is counted once, as a total, with no per-container breakdown. Only network counters are read, never the content of communications.
+**Method.** Companion reads `/proc/net/dev` inside Gluetun with `docker exec cat` (read-only, no shell, no privileges). The interface is `VPN_INTERFACE` when set, otherwise `tun0`, then `wg0`. Containers using `network_mode: service:gluetun` share this tunnel: their traffic is counted once, as a total by default. Only network counters are read, never the content of communications.
+
+**Optional per-application breakdown (eBPF)**
+
+To see which containers download and upload through the VPN, open **Settings → VPN traffic** and enable both monitoring and the container breakdown. The breakdown is off by default. The collector runs inside Companion and requires no additional container or port.
+
+Before enabling it, merge these entries into the existing Companion service in Compose. Keep its current volumes and capabilities. Recreate only Companion.
+
+```yaml
+    cap_add: [BPF, NET_ADMIN]
+    volumes:
+      - /sys/fs/cgroup:/host-cgroup:ro
+```
+
+The added permissions apply to the entire container even when the switch is off. Remove the entries and recreate Companion to revoke them. Avoid privileged mode. Companion and Gluetun must run on the same host with cgroup v2, cgroup BPF link support and standard Docker paths (systemd or cgroupfs, up to 128 containers). The monitoring Docker client must also be able to list containers. The dedicated Gluetun-only proxy below does not allow this. If these requirements are unmet, tunnel totals still work.
+
+In **Traffic**, select a period to see estimated volumes by container name and transport (TCP, UDP, other). Containers directly sharing Gluetun's network are discovered every 30 seconds. Proxy clients appear under Gluetun. Forwarded gateway traffic, collection gaps and accounting differences may appear as unattributed bytes or a measured excess. Interface totals remain authoritative. No domains, destination addresses or packet contents are recorded.
+
+Turning the option off stops collection and hides the breakdown. Previously recorded volumes remain stored by minute (48 hours), day (configured retention) and month. Resetting traffic also clears the breakdown.
 
 **Reliability.** A reconnection, a server change or a Gluetun restart resets the interface counters: Companion detects it, with no spike and no negative rate. Volumes are persisted and survive Companion restarts. No history is invented before activation. After a collection gap, the missing volume is spread evenly over the period, without an instantaneous rate. Companion's own probes through the Gluetun HTTP proxy are counted too.
 
