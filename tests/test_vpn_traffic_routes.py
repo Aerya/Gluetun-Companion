@@ -119,6 +119,43 @@ class TrafficRoutesTest(unittest.TestCase):
             self.assertEqual(sample.call_count, 1)
             self.assertNotIn('apps', self.monitor.history('live'))
 
+    def test_relay_opt_in_and_graphs(self):
+        opts = dict(action='vpn_traffic', traffic_monitor_enabled='1',
+                    traffic_relay_enabled='1', traffic_relay_ports='Music=18941')
+        with patch.dict(os.environ, TRAFFIC_RELAY_ALLOW=''):
+            self._post_settings(**opts)
+            self.assertNotEqual(database.get_setting('traffic_relay_enabled'), '1')
+        with patch.dict(os.environ, TRAFFIC_RELAY_ALLOW='10.1.1.1'):
+            self._post_settings(**opts)
+            self._post_settings(**dict(opts, traffic_relay_ports='Music=8765'))
+        self.assertEqual(database.get_setting('traffic_relay_ports'), 'Music=18941')
+        with patch.object(self.monitor._relay, 'configure'):
+            self.feed(ok(100, 100))
+            bucket = int(self.clock() // 60 * 60)
+            self.monitor._relay._pending[(bucket, 'Music', 4)] = [60, 10, 0, 0, 0, 0]
+            self.feed(ok(200, 120))
+        self.assertEqual(self.monitor.live()['sample_apps'][-1], [['Music', 4, 12, 2]])
+        self.assertEqual(self.monitor.live(since=self.clock())['sample_apps'], [])
+        for persisted in (False, True):
+            if persisted:
+                self.assertTrue(self.monitor.flush())
+            for key in ('live', '1h', '24h', '7d', '30d', 'months'):
+                h = self.monitor.history(key)
+                self.assertEqual(h['summary']['rx'], 100)
+                self.assertEqual(h['apps']['relay']['rows'], [dict(name='Music', rx=60, tx=10)])
+                self.assertFalse(h['apps']['rows'])
+                for series in ('volume', 'rate'):
+                    if h[series]:
+                        points = [p for p in h[series]['points'] if p.get('apps')]
+                        self.assertEqual(len(points), 1)
+                        width = (h[series]['width'] or 5) if series == 'rate' else 1
+                        self.assertEqual(points[0]['apps'], [['Music', 4, 60 / width, 10 / width]])
+        self._post_settings(action='vpn_traffic', traffic_monitor_enabled='1')
+        self.assertNotIn('apps', self.monitor.history('live'))
+        self.assertFalse(any(self.monitor.live()['sample_apps']))
+        self.monitor.reset()
+        self.assertFalse(self.monitor.live()['samples'])
+
     def test_proxy_is_a_separate_breakdown_and_gateway_is_counted_once(self):
         from app.traffic_paths import CLIENT, GATEWAY
         options = dict(action='vpn_traffic', traffic_monitor_enabled='1', traffic_apps_enabled='1')

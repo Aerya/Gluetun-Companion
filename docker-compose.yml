@@ -17,7 +17,7 @@ services:
       # Proxy réservé à Companion : lecture des compteurs du trafic VPN,
       # du catalogue actif et de wg0.conf via docker exec.
       # Gardez ce proxy privé : EXEC autorise des commandes dans les conteneurs.
-      # Proxy partagé : voir l’alternative TRAFFIC_DOCKER_HOST dans le README.
+      # Proxy partagé : voir l’alternative TRAFFIC_DOCKER_HOST dans docs/Trafic-VPN.md.
       EXEC: 1
     networks:
       - companion-net
@@ -28,6 +28,9 @@ services:
     restart: always
     ports:
       - 8765:8765
+      # Relais facultatif. Remplacer l’adresse par celle de l’hôte sur le LAN.
+      # - "192.168.1.10:18941:18941/tcp"
+      # - "192.168.1.10:18942:18942/tcp"
     volumes:
       - ${COMPANION_DATA_PATH:-./data}:/data
       - ${GLUETUN_COMPOSE_PATH:-../gluetun}:/compose:rw
@@ -41,6 +44,8 @@ services:
       - TZ=Europe/Paris
       - SECRET_KEY=remplacer-par-une-chaine-aleatoire-longue   # openssl rand -hex 32
       - DATA_DIR=/data
+      # Clients autorisés du relais uniquement (IPv4 privées ou CIDR).
+      # - TRAFFIC_RELAY_ALLOW=192.168.1.25,192.168.1.26
       - GLUETUN_HOST=host.docker.internal
       # Optional: address used to reach temporary test sidecars. Set this to
       # host.docker.internal when GLUETUN_HOST is a Docker service name.

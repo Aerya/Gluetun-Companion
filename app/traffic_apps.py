@@ -114,7 +114,8 @@ def add(target, key, values):
 
 def periods(bucket):
     from .vpn_traffic import local_day, local_month
-    return (('minute', str(bucket)), ('day', local_day(bucket)), ('month', local_month(bucket)))
+    return (('minute', str(bucket)), ('hour', str(bucket // 3600 * 3600)),
+             ('day', local_day(bucket)), ('month', local_month(bucket)))
 
 
 def record(pending, delta, samples):
@@ -140,7 +141,8 @@ def persist(db, pending):
           for period, key in periods(bucket)])
 
 
-def breakdown(range_key, source, pending, summary, status, paths=None):
+def breakdown(range_key, source, pending, summary, status, paths=None, relay=None, direct=True):
+    from .traffic_relay import RELAY
     from .traffic_paths import CLIENT, GATEWAY
     from .database import get_db
     if range_key == 'months':
@@ -160,9 +162,15 @@ def breakdown(range_key, source, pending, summary, status, paths=None):
     for (bucket, name, proxy), values in pending.items():
         if dict(periods(bucket))[period] >= start:
             add(totals, (name, proxy), values)
-    rows, clients = [], []
+    rows, clients, relayed = [], [], []
     remaining = [summary['rx'], summary['tx']]
     for (name, proxy), values in sorted(totals.items(), key=lambda item: -sum(item[1])):
+        if proxy == RELAY:
+            if relay is not None:
+                relayed.append(dict(name=name, rx=values[0], tx=values[1]))
+            continue
+        if not direct:
+            continue
         if proxy in (GATEWAY, CLIENT) and paths is None:
             continue
         if proxy == CLIENT:
@@ -178,6 +186,44 @@ def breakdown(range_key, source, pending, summary, status, paths=None):
                 remaining[0] -= rx
                 remaining[1] -= tx
     result = dict(status=status, rows=rows, rx=remaining[0], tx=remaining[1])
+    if relay is not None:
+        result['relay'] = dict(status=relay.status, rows=relayed)
     if paths is not None:
         result['paths'] = dict(clients=clients, proxy=paths.proxy_status, gateway=paths.gateway_status)
     return result
+
+
+def tooltip_rows(totals, seconds, kinds):
+    return [[name, kind, sum(values[::2]) / seconds, sum(values[1::2]) / seconds]
+            for (name, kind), values in sorted(totals.items(), key=lambda pair: -sum(pair[1]))
+            if kind in kinds and any(values)]
+
+
+def annotate(chart, pending, kinds, rate):
+    """Match only the bytes in each displayed bucket, including unflushed data."""
+    from .database import get_db
+    if not chart or not chart['points']:
+        return
+    width = chart['width']
+    first = chart['points'][0]['t']
+    if isinstance(first, str):
+        period = 'day' if width else 'month'
+    else:
+        period = 'hour' if width == 3600 else 'minute'
+    grouped = {}
+
+    def include(bucket, name, kind, rx, tx):
+        if kind in kinds:
+            key = bucket if isinstance(first, str) else int(bucket) // width * width
+            add(grouped.setdefault(key, {}), (name, kind), [rx, tx])
+
+    with get_db() as db:
+        for row in db.execute("""
+            SELECT bucket, name, proxy, tcp_rx+udp_rx+other_rx, tcp_tx+udp_tx+other_tx
+            FROM vpn_traffic_apps WHERE period=? AND bucket>=?
+        """, (period, str(first))):
+            include(*row)
+    for (bucket, name, kind), values in pending.items():
+        include(dict(periods(bucket))[period], name, kind, sum(values[::2]), sum(values[1::2]))
+    for point in chart['points']:
+        point['apps'] = tooltip_rows(grouped.get(point['t'], {}), width if rate else 1, kinds)

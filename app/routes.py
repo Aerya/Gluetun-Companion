@@ -2835,6 +2835,18 @@ def settings():
             except ValueError:
                 flash_t('paths_invalid', 'danger')
                 return redirect(url_for('main.settings', _anchor='traffic'))
+            from .traffic_relay import listeners, allowed_networks
+            relay = bool(request.form.get('traffic_monitor_enabled') and request.form.get('traffic_relay_enabled'))
+            ports = request.form.get('traffic_relay_ports', get_setting('traffic_relay_ports', '')).strip()
+            if relay:
+                try:
+                    allowed_networks()
+                    listeners(ports)
+                except ValueError:
+                    flash_t('relay_invalid', 'danger')
+                    return redirect(url_for('main.settings', _anchor='traffic'))
+            set_setting('traffic_relay_ports', ports[:2048])
+            set_setting('traffic_relay_enabled', '1' if relay else '0')
             set_setting('traffic_proxy_clients', clients)
             set_setting('traffic_paths_enabled', '1' if request.form.get('traffic_paths_enabled') else '0')
             set_setting('traffic_apps_enabled', '1' if request.form.get('traffic_apps_enabled') else '0')
@@ -2916,6 +2928,8 @@ def settings():
         'speedtest_warmup':      get_setting('speedtest_warmup', '1'),
         'speedtest_streams':     get_setting('speedtest_streams', '4'),
         'db_retention_days':     get_setting('db_retention_days', '30'),
+        'traffic_relay_enabled': get_setting('traffic_relay_enabled', '0'),
+        'traffic_relay_ports': get_setting('traffic_relay_ports', ''),
         'traffic_proxy_clients':         get_setting('traffic_proxy_clients', ''),
         'traffic_paths_enabled':         get_setting('traffic_paths_enabled', '0'),
         'traffic_apps_enabled':          get_setting('traffic_apps_enabled', '0'),

@@ -3371,6 +3371,19 @@ if (document.readyState === 'loading') {
                 rows="3" maxlength="4096" spellcheck="false"
                 placeholder="Desktop=192.168.1.25&#10;@downloader=192.168.1.10:8888">{{ cfg.traffic_proxy_clients }}</textarea>
     </details>
+    <fieldset id="traffic-relay" class="border rounded p-3 mb-3">
+      <legend class="float-none w-auto px-2 fs-6 text-info"><i class="bi bi-diagram-3 me-1"></i>{{ t.relay_title }}</legend>
+      <div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" role="switch" id="traffic_relay_enabled"
+               name="traffic_relay_enabled" value="1" {{ 'checked' if cfg.traffic_relay_enabled == '1' }}>
+        <label class="form-check-label fw-semibold" for="traffic_relay_enabled">{{ t.relay_enable }}</label>
+      </div>
+      <div class="form-text mb-3">{{ t.relay_help }}</div>
+      <label class="form-label small" for="traffic_relay_ports">{{ t.relay_ports }}</label>
+      <textarea class="form-control font-monospace" id="traffic_relay_ports" name="traffic_relay_ports"
+                rows="3" maxlength="2048" spellcheck="false"
+                placeholder="Browser=18941&#10;Music=18942">{{ cfg.traffic_relay_ports }}</textarea>
+    </fieldset>
     <div class="form-text text-muted mb-3"><i class="bi bi-shield-exclamation me-1"></i>{{ t.set_traffic_socket_proxy_hint }}</div>
 
     <div class="row g-3 mb-3">

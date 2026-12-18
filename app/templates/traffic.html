@@ -15,6 +15,32 @@
     .trf-range { flex-wrap: wrap; }
     .trf-range .btn { flex: 1 0 30%; }
   }
+  [data-trf="since-note"]:empty { display:none; }
+  [data-bs-theme="light"] .app-grid .trf-rx { color:#006c60; }
+  [data-bs-theme="light"] .app-grid .trf-tx { color:#8c5200; }
+  .app-grid { width:100%; font-size:.86rem; font-variant-numeric:tabular-nums; }
+  .app-grid :is(td,th) { padding:.48rem .7rem; border-bottom:1px solid var(--bs-border-color); }
+  .app-grid th { color:var(--bs-secondary-color); }
+  .app-grid :is(td,th):not(:first-child) { text-align:right; white-space:nowrap; }
+  .app-grid td:first-child { color:var(--bs-info-text-emphasis); font-weight:600; overflow-wrap:anywhere; min-width:7rem; }
+  .app-grid .app-total { background:rgba(95,154,255,.1); color:var(--bs-emphasis-color); font-weight:700; }
+  .app-grid tbody tr:hover { background:rgba(127,149,170,.08); }
+  .app-grid span { display:block; }
+  .app-grid .app-gap td { font-size:.78rem; color:var(--bs-secondary-color); font-weight:400; }
+  @media(max-width:575px) {
+    .app-grid :is(td,th) { padding:.4rem .3rem; font-size:.75rem; }
+    .app-grid td:first-child { min-width:5rem; }
+    [data-trf="apps"] .app-grid :is(tbody,tr) { display:block; }
+    [data-trf="apps"] .app-grid thead { display:none; }
+    [data-trf="apps"] .app-grid tbody tr {
+      display:grid; grid-template-columns:repeat(auto-fit,minmax(78px,1fr));
+      padding:.35rem 0; border-top:1px solid var(--bs-border-color);
+    }
+    [data-trf="apps"] .app-grid td { border:none; min-width:0; }
+    [data-trf="apps"] .app-grid td:first-child { grid-column:1/-1; font-size:.84rem; }
+    [data-trf="apps"] td[data-label]::before { content:attr(data-label); font-weight:600; }
+    [data-trf="apps"] td.app-empty { display:none; }
+  }
 </style>
 
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
@@ -52,36 +78,39 @@
       <h5 class="fs-6 mb-0">{{ t.apps_title }}</h5>
       <small data-trf="apps-status" role="status"></small>
     </div>
-    <div class="table-responsive mt-2">
-      <table class="table table-sm align-middle mb-1 small">
+    <div class="table-responsive my-2">
+      <table class="app-grid">
         <thead><tr>
-          <th>{{ t.apps_name }}</th><th>{{ t.apps_transport }}</th>
-          <th class="text-end">↓ {{ t.trf_download }}</th><th class="text-end">↑ {{ t.trf_upload }}</th>
+          <th>{{ t.apps_name }}</th><th class="app-total">{{ t.trf_total }}</th>
+          <th>TCP</th><th>UDP</th><th data-trf="other">{{ t.apps_other }}</th>
+          <th data-trf="mixed">{{ t.paths_mixed }}</th>
         </tr></thead>
         <tbody></tbody>
       </table>
     </div>
     <div class="small mb-1" data-trf="gateway-status" hidden></div>
+    <div class="small text-muted" data-trf="legend">{{ t.apps_legend }}</div>
     <small class="text-muted">{{ t.apps_note }}</small>
   </section>
 
-  <section class="mb-3 border rounded p-3" data-trf="paths" hidden>
-    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
-      <h5 class="fs-6 mb-0">{{ t.paths_clients }}</h5>
-      <small data-trf="proxy-status" role="status"></small>
-    </div>
-    <div class="table-responsive mt-2">
-      <table class="table table-sm align-middle mb-1 small">
-        <thead><tr>
-          <th>Client</th><th>{{ t.apps_transport }}</th>
-          <th class="text-end">↓ {{ t.trf_download }}</th><th class="text-end">↑ {{ t.trf_upload }}</th>
-        </tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <small class="text-muted">{{ t.paths_note }}</small>
-  </section>
-
+  <div class="d-flex flex-wrap gap-3 mb-3">
+    {% for kind, title, note in [('relay', t.relay_title, t.relay_note), ('paths', t.paths_clients, t.paths_note)] %}
+    <section class="border rounded p-3" style="flex:1 1 24rem;min-width:0" data-trf="{{ kind }}" hidden>
+      <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
+        <h5 class="fs-6 mb-0">{{ title }}</h5>
+        <small data-trf="status" role="status"></small>
+      </div>
+      <div class="table-responsive my-2">
+        <table class="app-grid">
+          <thead><tr><th>Client · TCP</th><th>↓ {{ t.trf_download }}</th><th>↑ {{ t.trf_upload }}</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <small class="text-muted">{{ note }}</small>
+    </section>
+    {% endfor %}
+  </div>
+  <div data-trf="hover-hint" class="small text-muted mb-2" hidden><i class="bi bi-cursor me-1"></i>{{ t.apps_hover }}</div>
   <div data-trf="rate-wrap" class="mb-3">
     <div class="fw-semibold mb-1" style="font-size:.85rem" data-trf="rate-title">{{ t.trf_chart_rate }}</div>
     <div class="trf-history-chart"><canvas data-trf="rate-chart"></canvas></div>
