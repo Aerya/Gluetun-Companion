@@ -77,30 +77,33 @@ class AppMeter:
                     )
                     self.identity = reading.identity
                 self.refresh = now + 30
-            self.proc.stdin.write(b'\n')
-            self.proc.stdin.flush()
-            if not select.select([self.proc.stdout], [], [], 2)[0]:
-                raise TimeoutError('eBPF helper timed out')
-            values = json.loads(self.proc.stdout.readline(32768))
-            if len(values) != len(self.groups) or any(
-                len(row) != 6 or not all(type(v) is int and v >= 0 for v in row)
-                for row in values
-            ):
-                raise ValueError('invalid eBPF counters')
-            old, self.previous = self.previous, values
-            self.status = 'active'
-            if old is None:
-                return {}
-            return {
-                (name, proxy): [max(0, v - p) for v, p in zip(row, prev, strict=True)]
-                for (_, name, proxy), row, prev in zip(self.groups, values, old, strict=True)
-            }
+            rows = self.deltas(len(self.groups), 6)
+            return {(name, proxy): row for (_, name, proxy), row in zip(self.groups, rows, strict=True)
+                    if any(row)}
         except Exception as exc:
             self.close()
             self.status = 'mount' if not (ROOT / 'cgroup.controllers').is_file() else 'unavailable'
             self.retry = now + 60
             log.warning('VPN app counters unavailable (%s)', type(exc).__name__)
             return {}
+
+    def deltas(self, count, width):
+        self.proc.stdin.write(b'\n')
+        self.proc.stdin.flush()
+        if not select.select([self.proc.stdout], [], [], 2)[0]:
+            raise TimeoutError('eBPF helper timed out')
+        values = json.loads(self.proc.stdout.readline(32768))
+        if len(values) != count or any(
+            len(row) != width or not all(type(v) is int and v >= 0 for v in row)
+            for row in values
+        ):
+            raise ValueError('invalid eBPF counters')
+        old, self.previous = self.previous, values
+        self.status = 'active'
+        if old is None:
+            return [[0] * width for _ in range(count)]
+        return [[max(0, v - p) for v, p in zip(row, prev, strict=True)]
+                for row, prev in zip(values, old, strict=True)]
 
 
 def add(target, key, values):
@@ -137,7 +140,8 @@ def persist(db, pending):
           for period, key in periods(bucket)])
 
 
-def breakdown(range_key, source, pending, summary, status):
+def breakdown(range_key, source, pending, summary, status, paths=None):
+    from .traffic_paths import CLIENT, GATEWAY
     from .database import get_db
     if range_key == 'months':
         period, start = 'month', ''
@@ -152,17 +156,28 @@ def breakdown(range_key, source, pending, summary, status):
                    SUM(other_rx), SUM(other_tx) FROM vpn_traffic_apps
             WHERE period=? AND bucket>=? GROUP BY name,proxy
         """, (period, start)):
-            add(totals, (row[0], bool(row[1])), row[2:])
+            add(totals, (row[0], row[1]), row[2:])
     for (bucket, name, proxy), values in pending.items():
         if dict(periods(bucket))[period] >= start:
             add(totals, (name, proxy), values)
-    rows = []
+    rows, clients = [], []
     remaining = [summary['rx'], summary['tx']]
     for (name, proxy), values in sorted(totals.items(), key=lambda item: -sum(item[1])):
+        if proxy in (GATEWAY, CLIENT) and paths is None:
+            continue
+        if proxy == CLIENT:
+            clients.append(dict(name=name, protocol='TCP', rx=values[0], tx=values[1]))
+            continue
         for i, proto in enumerate(('TCP', 'UDP', 'other')):
             rx, tx = values[2*i:2*i+2]
             if rx or tx:
-                rows.append(dict(name=name, proxy=proxy, protocol=proto, rx=rx, tx=tx))
+                item = dict(name=name, proxy=proxy == 1, protocol=proto, rx=rx, tx=tx)
+                if proxy == GATEWAY:
+                    item['gateway'] = True
+                rows.append(item)
                 remaining[0] -= rx
                 remaining[1] -= tx
-    return dict(status=status, rows=rows, rx=remaining[0], tx=remaining[1])
+    result = dict(status=status, rows=rows, rx=remaining[0], tx=remaining[1])
+    if paths is not None:
+        result['paths'] = dict(clients=clients, proxy=paths.proxy_status, gateway=paths.gateway_status)
+    return result

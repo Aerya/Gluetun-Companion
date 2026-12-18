@@ -57,7 +57,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from . import docker_exec, traffic_apps
+from . import docker_exec, traffic_apps, traffic_paths
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +91,8 @@ _VPN_IFACE_PREFIXES = ('tun', 'wg', 'tap')
 SETTING_DEFAULTS: dict[str, str] = {
     'traffic_monitor_enabled': '1',
     'traffic_apps_enabled': '0',
+    'traffic_paths_enabled': '0',
+    'traffic_proxy_clients': '',
     'traffic_monitor_interval': str(DEFAULT_INTERVAL_SECS),
     'traffic_hourly_retention_days': str(DEFAULT_HOURLY_RETENTION_DAYS),
     'traffic_daily_retention_days': str(DEFAULT_DAILY_RETENTION_DAYS),
@@ -338,6 +340,7 @@ class Reading:
     container_id: str = ''
     detail: str = ''
     health: str = ''           # Docker healthcheck: healthy | unhealthy | starting | '' (none)
+    proxy_port: int = 0
 
 
 class DockerCounterReader:
@@ -471,7 +474,7 @@ class DockerCounterReader:
         return Reading(
             'ok', identity=identity, rx=rx, tx=tx, iface=found,
             provider=provider, protocol=protocol, container_id=container_id,
-            health=health,
+            health=health, proxy_port=traffic_paths.proxy_port(env),
         )
 
 
@@ -546,6 +549,7 @@ class TrafficMonitor:
         self._pending: dict[int, list] = {}
         self._app_pending = {}
         self._apps = traffic_apps.AppMeter()
+        self._paths = traffic_paths.PathMeter()
         self._pending_since_flush = False
         self._last_flush = 0.0
         self._last_purge = 0.0
@@ -825,6 +829,7 @@ class TrafficMonitor:
         interval = self.interval()
         if not self.enabled():
             self._apps.close()
+            self._paths.close()
             self._on_disabled()
             return max(interval, 10)
         if now < self._retry_at:
@@ -833,8 +838,13 @@ class TrafficMonitor:
         samples = {}
         if reading.state == 'ok' and self._setting('traffic_apps_enabled') == '1':
             samples = self._apps.sample(self.reader, reading)
+            if self._setting('traffic_paths_enabled') == '1':
+                samples.update(self._paths.sample(self.reader, reading, self._setting('traffic_proxy_clients')))
+            else:
+                self._paths.close()
         else:
             self._apps.close()
+            self._paths.close()
         with self._lock:
             delta = self.process(reading, now, interval, bench=self._benchmark_active())
             traffic_apps.record(self._app_pending, delta, samples)
@@ -934,6 +944,7 @@ class TrafficMonitor:
             self._wake.wait(max(1.0, delay))
             self._wake.clear()
         self._apps.close()
+        self._paths.close()
         self.flush()
 
     # ── read side ──
@@ -1180,7 +1191,8 @@ class TrafficMonitor:
         if self.enabled() and self._setting('traffic_apps_enabled') == '1':
             with self._lock:
                 out['apps'] = traffic_apps.breakdown(
-                    range_key, src, self._app_pending, summary, self._apps.status)
+                    range_key, src, self._app_pending, summary, self._apps.status,
+                    self._paths if self._setting('traffic_paths_enabled') == '1' else None)
         return out
 
     def prometheus_snapshot(self) -> dict:

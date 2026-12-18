@@ -51,6 +51,15 @@
   'historyUrl': url_for('main.api_vpn_traffic_history'),
   'initial': live,
   't': {
+    'paths_gateway': t.paths_gateway,
+    'paths_mixed': t.paths_mixed,
+    'paths_empty': t.paths_empty,
+    'paths_status_active': t.paths_status_active,
+    'paths_status_waiting': t.paths_status_waiting,
+    'paths_status_empty': t.paths_status_empty,
+    'paths_status_off': t.paths_status_off,
+    'paths_status_partial': t.paths_status_partial,
+    'paths_status_unavailable': t.paths_status_unavailable,
     'apps_active': t.apps_active,
     'apps_waiting': t.apps_waiting,
     'apps_mount': t.apps_mount,
@@ -82,7 +91,7 @@
     'trf_no_data_before': t.trf_no_data_before,
   },
 } | tojson }}</script>
-<script src="{{ url_for('static', filename='vpn-traffic.js', v='apps1') }}" defer></script>
+<script src="{{ url_for('static', filename='vpn-traffic.js', v='paths1') }}" defer></script>
 {% endmacro %}
 
 {% macro status_badge(live) %}
