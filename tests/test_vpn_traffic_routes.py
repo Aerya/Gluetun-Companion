@@ -119,6 +119,39 @@ class TrafficRoutesTest(unittest.TestCase):
             self.assertEqual(sample.call_count, 1)
             self.assertNotIn('apps', self.monitor.history('live'))
 
+    def test_proxy_is_a_separate_breakdown_and_gateway_is_counted_once(self):
+        from app.traffic_paths import CLIENT, GATEWAY
+        options = dict(action='vpn_traffic', traffic_monitor_enabled='1', traffic_apps_enabled='1')
+        self._post_settings(**options)
+        with patch.object(self.monitor._apps, 'sample', return_value={
+                ('vpn', True): [500, 300, 0, 0, 0, 0]}), patch.object(
+                self.monitor._paths, 'sample', return_value={
+                    ('desktop', CLIENT): [490, 260, 0, 0, 0, 0],
+                    ('downloader', GATEWAY): [0, 0, 50, 0, 0, 30]}) as collect:
+            self.feed(ok(0, 0))
+            collect.assert_not_called()
+            self._post_settings(**options, traffic_paths_enabled='1', traffic_proxy_clients='bad')
+            self.assertEqual(database.get_setting('traffic_paths_enabled'), '0')
+            self._post_settings(**options, traffic_paths_enabled='1', traffic_proxy_clients='desktop=192.0.2.5')
+            self.feed(ok(600, 350))
+            self.assertEqual(collect.call_count, 1)
+            apps = self.monitor.history('live')['apps']
+            self.assertEqual((apps['rx'], apps['tx']), (50, 20))
+            self.assertEqual(apps['paths']['clients'], [
+                dict(name='desktop', protocol='TCP', rx=490, tx=260)])
+            self.assertNotIn('192.0.2.5', str(apps))
+            self.assertEqual(sum(r['rx'] for r in apps['rows'] if r.get('gateway')), 50)
+            self.assertTrue(self.monitor.flush())
+            for key in ('live', '1h', '24h', '7d', '30d', 'months'):
+                self.assertEqual(self.monitor.history(key)['apps'], apps)
+            self._post_settings(**options)
+            hidden = self.monitor.history('live')['apps']
+            self.assertNotIn('paths', hidden)
+            self.assertEqual(hidden['rx'], 100)
+            self.monitor.reset()
+            self._post_settings(**options, traffic_paths_enabled='1')
+            self.assertEqual(self.monitor.history('months')['apps']['paths']['clients'], [])
+
     def test_no_cgroup_mount_keeps_totals(self):
         database.set_setting('traffic_apps_enabled', '1')
         with patch('app.traffic_apps.ROOT', Path(self._tmp.name)):

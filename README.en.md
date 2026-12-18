@@ -307,6 +307,24 @@ In **Traffic**, select a period to see estimated volumes by container name and t
 
 Turning the option off stops collection and hides the breakdown. Previously recorded volumes remain stored by minute (48 hours), day (configured retention) and month. Resetting traffic also clears the breakdown.
 
+**HTTP proxy clients and gateways**
+
+In **Settings → VPN traffic**, enable the container breakdown, then **Identify HTTP proxy clients and applications behind a gateway**. This second option is off by default. It reuses the same container, permissions and retention settings.
+
+- **Gluetun HTTP proxy** — Companion detects its internal port and unambiguous Docker addresses on shared networks. The separate client table measures TCP exchanges with the proxy, including headers and local exchanges. These numbers are never added to VPN totals. Unidentified clients remain included in Gluetun.
+- **Gateway** — Companion reads existing IPv4 counters with `iptables -nvxL HYDRA_GATEWAY` inside Gluetun. For a different compatible chain, set `TRAFFIC_GATEWAY_CHAIN` on Companion. Only `ACCEPT` rules with two explicit interfaces, including the VPN interface, and one identifiable Docker peer address qualify. All-protocol rules appear as "Mixed". No rules are created, changed or reset. A missing or inaccessible chain leaves proxy accounting available.
+
+If Docker hides the source or a client is external, add optional mappings in Settings, one per line. Example values follow.
+
+```text
+Desktop=192.168.1.25
+@downloader=192.168.1.10:8888
+```
+
+The first entry labels a machine by source address. Applications on that machine stay grouped. The second measures the local `downloader` container before address translation, only for the specified proxy IP and published port. Use exact container names, up to 32 local clients, and brackets for IPv6 with a port. Verify the server address and published port. An explicit mapping replaces automatic detection for that container.
+
+History contains only names and counters. User-entered mappings are stored in settings. Clear the field and save to remove them. Disabling the option hides the extended breakdown without deleting history.
+
 **Reliability.** A reconnection, a server change or a Gluetun restart resets the interface counters: Companion detects it, with no spike and no negative rate. Volumes are persisted and survive Companion restarts. No history is invented before activation. After a collection gap, the missing volume is spread evenly over the period, without an instantaneous rate. Companion's own probes through the Gluetun HTTP proxy are counted too.
 
 **Tunnel state.** The presence of `tun0`/`wg0` does not prove the VPN works. "Tunnel connected" is therefore shown only when Gluetun's Docker healthcheck, which tests a connection through the tunnel, is `healthy`. Otherwise: "Interface up, VPN failing" (`unhealthy`) or "Interface up" (no healthcheck, or still starting). Counters are measured in every case. Prometheus separates `gluetun_companion_vpn_tunnel_up` (interface present) from `gluetun_companion_vpn_tunnel_healthy` (healthcheck).

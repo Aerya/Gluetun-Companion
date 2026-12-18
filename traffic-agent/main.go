@@ -35,7 +35,34 @@ func openGroup(root, id string) (*os.File, error) {
 	return nil, fmt.Errorf("Docker cgroup not found")
 }
 
+// Only use FD-backed links so that termination always releases both hooks.
+func attach(root, id string, coll *ebpf.Collection) (func(), error) {
+	group, err := openGroup(root, id)
+	if err != nil {
+		return nil, err
+	}
+	defer group.Close()
+	var links []*link.RawLink
+	closeLinks := func() {
+		for _, l := range links {
+			l.Close()
+		}
+	}
+	for name, kind := range map[string]ebpf.AttachType{"download": ebpf.AttachCGroupInetIngress, "upload": ebpf.AttachCGroupInetEgress} {
+		l, err := link.AttachRawLink(link.RawLinkOptions{Target: int(group.Fd()), Program: coll.Programs[name], Attach: kind})
+		if err != nil {
+			closeLinks()
+			return nil, err
+		}
+		links = append(links, l)
+	}
+	return closeLinks, nil
+}
+
 func run() error {
+	if len(os.Args) == 3 && os.Args[2] == "proxy" {
+		return proxy(os.Args[1])
+	}
 	if len(os.Args) < 4 || len(os.Args) > 131 {
 		return fmt.Errorf("expected cgroup root, interface index and 1-128 Docker IDs")
 	}
@@ -52,24 +79,16 @@ func run() error {
 	}
 	var counters []*ebpf.Map
 	for _, id := range os.Args[3:] {
-		group, err := openGroup(os.Args[1], id)
-		if err != nil {
-			return err
-		}
-		defer group.Close()
 		coll, err := ebpf.NewCollection(spec)
 		if err != nil {
 			return err
 		}
 		defer coll.Close()
-		// Require kernel-managed BPF links. Never fall back to persistent attachments.
-		for name, kind := range map[string]ebpf.AttachType{"download": ebpf.AttachCGroupInetIngress, "upload": ebpf.AttachCGroupInetEgress} {
-			l, err := link.AttachRawLink(link.RawLinkOptions{Target: int(group.Fd()), Program: coll.Programs[name], Attach: kind})
-			if err != nil {
-				return err
-			}
-			defer l.Close()
+		detach, err := attach(os.Args[1], id, coll)
+		if err != nil {
+			return err
 		}
+		defer detach()
 		counters = append(counters, coll.Maps["counts"])
 	}
 	in := bufio.NewScanner(os.Stdin)

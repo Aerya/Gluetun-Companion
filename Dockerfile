@@ -68,6 +68,7 @@ COPY traffic-agent/go.mod traffic-agent/go.sum ./
 RUN go mod download
 COPY traffic-agent/ ./
 RUN clang -target bpfel -O2 -g -c bpf/count.c -o count.o \
+    && clang -target bpfel -O2 -g -c bpf/proxy.c -o proxy.o \
     && CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:-amd64}" \
        go build -trimpath -ldflags="-s -w" -o /gc-count .
 

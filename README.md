@@ -304,9 +304,27 @@ Avant l’activation, ajoutez ces éléments au service Companion existant dans 
 
 Ces droits supplémentaires s’appliquent au conteneur entier, même lorsque la case est décochée. Pour les retirer, supprimez ces ajouts puis recréez Companion. Ne passez pas en mode privilégié. L’hôte doit être le même que celui de Gluetun, avec cgroups v2, les liens eBPF de type cgroup et les chemins Docker standard (systemd ou cgroupfs, 128 conteneurs maximum). Le client Docker du suivi doit aussi pouvoir lister les conteneurs. Le proxy dédié limité aux opérations sur Gluetun décrit ci-dessous ne le permet pas. En cas d’incompatibilité, les totaux du tunnel continuent à fonctionner.
 
-Dans **Trafic**, choisissez une période pour afficher les volumes estimés par nom de conteneur et par transport (TCP, UDP, autres). Les conteneurs partageant directement le réseau de Gluetun sont détectés toutes les 30 secondes. Les clients du proxy sont regroupés sous Gluetun. Le trafic transféré par une passerelle, les périodes sans collecte et les différences de comptage peuvent apparaître en volume non attribué ou en excédent. Les totaux de l’interface restent la référence. Aucun domaine, adresse de destination ou contenu des paquets n’est enregistré.
+Dans **Trafic**, choisissez une période pour afficher les volumes estimés par nom de conteneur et par transport (TCP, UDP, autres). Les conteneurs partageant directement le réseau de Gluetun sont détectés toutes les 30 secondes. Le total Gluetun inclut ses clients proxy. Le trafic transféré par une passerelle, les périodes sans collecte et les différences de comptage peuvent apparaître en volume non attribué ou en excédent. Les totaux de l’interface restent la référence. Aucun domaine, adresse de destination ou contenu des paquets n’est enregistré.
 
 Désactiver l’option arrête la collecte et masque le détail. Les volumes déjà mesurés restent en base par minute (48 h), par jour (rétention configurée) et par mois. La remise à zéro du trafic efface aussi ce détail.
+
+**Clients du proxy HTTP et passerelles**
+
+Dans **Paramètres → Trafic VPN**, activez le détail par conteneur puis **Identifier les clients du proxy HTTP et les applications derrière une passerelle**. Cette seconde option est désactivée par défaut. Elle réutilise le même conteneur, les mêmes permissions et la même rétention.
+
+- **Proxy HTTP de Gluetun** — Companion détecte le port interne et les adresses Docker non ambiguës sur les réseaux communs. Le tableau des clients mesure les échanges TCP avec le proxy, en-têtes et échanges locaux compris. Ces chiffres ne sont jamais ajoutés au total VPN. Les clients non identifiés restent inclus dans Gluetun.
+- **Passerelle** — Companion lit les compteurs IPv4 existants avec `iptables -nvxL HYDRA_GATEWAY` dans Gluetun. Pour une autre chaîne compatible, définissez `TRAFFIC_GATEWAY_CHAIN` sur Companion. Seules les règles `ACCEPT` avec deux interfaces explicites, dont celle du VPN, et une adresse Docker individuelle identifiable sont prises en compte. Les règles tous protocoles apparaissent sous "Mixte". Aucune règle n’est créée, modifiée ou remise à zéro. Une chaîne absente ou inaccessible laisse la ventilation du proxy disponible.
+
+Si Docker masque la source ou si un client est externe, ajoutez des associations dans les paramètres, une par ligne. Voici un exemple fictif.
+
+```text
+Bureau=192.168.1.25
+@downloader=192.168.1.10:8888
+```
+
+La première ligne nomme une machine par son adresse source. Plusieurs applications sur cette machine restent regroupées. La seconde mesure directement dans le conteneur local `downloader`, avant traduction d’adresse, uniquement vers l’IP et le port publié du proxy indiqués. Utilisez le nom exact du conteneur, jusqu’à 32 clients locaux, et des crochets pour IPv6 avec port. Vérifiez le port publié et l’adresse du serveur. L’association explicite remplace la détection automatique pour ce conteneur.
+
+Seuls les noms et compteurs figurent dans l’historique. Les associations saisies sont conservées dans les paramètres. Effacez le champ et enregistrez pour les supprimer. La désactivation masque le détail étendu sans supprimer son historique.
 
 **Fiabilité.** Une reconnexion, un changement de serveur ou un redémarrage de Gluetun remet les compteurs de l’interface à zéro : Companion le détecte, sans pic ni débit négatif. Les volumes sont persistés et survivent aux redémarrages de Companion. Aucun historique n’est inventé avant l’activation. Après une interruption de la collecte, le volume manquant est réparti uniformément sur la période, sans débit instantané. Les sondes de Companion qui passent par le proxy HTTP de Gluetun sont elles aussi comptées.
 

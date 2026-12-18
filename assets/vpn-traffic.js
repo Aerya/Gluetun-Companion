@@ -380,13 +380,18 @@
     root.querySelector('[data-trf="apps-hint"]').hidden = !!apps;
     const body = panel.querySelector('tbody');
     body.replaceChildren();
+    const proxyPanel = root.querySelector('[data-trf="paths"]');
+    const gateway = panel.querySelector('[data-trf="gateway-status"]');
+    const clients = proxyPanel.querySelector('tbody');
+    clients.replaceChildren();
+    proxyPanel.hidden = gateway.hidden = !apps?.paths;
     if (!apps) return;
     const status = panel.querySelector('[data-trf="apps-status"]');
     status.textContent = tr('apps_' + apps.status);
     status.className = apps.status === 'active' ? 'text-success' : 'text-warning';
 
-    function row(name, protocol, rx, tx, detail) {
-      const line = body.insertRow();
+    function row(name, protocol, rx, tx, detail, target = body) {
+      const line = target.insertRow();
       if (detail) line.className = 'text-body-secondary';
       const label = line.insertCell();
       label.textContent = name;
@@ -399,9 +404,22 @@
       }
     }
 
+    if (apps.paths) {
+      const paths = apps.paths;
+      gateway.textContent = tr('paths_gateway') + ' · ' + tr('paths_status_' + paths.gateway);
+      setText(proxyPanel, '[data-trf="proxy-status"]', tr('paths_status_' + paths.proxy));
+      for (const item of paths.clients) row(item.name, item.protocol, item.rx, item.tx, false, clients);
+      if (!paths.clients.length) {
+        const cell = clients.insertRow().insertCell();
+        cell.colSpan = 4;
+        cell.textContent = tr('paths_empty');
+      }
+    }
+
     const groups = new Map();
     for (const item of apps.rows) {
-      const label = item.name + (item.proxy ? ' (' + tr('apps_proxy') + ')' : '');
+      const label = item.name + (item.gateway ? ' (' + tr('paths_gateway') + ')' :
+        item.proxy ? ' (' + tr('apps_proxy') + ')' : '');
       if (!groups.has(label)) groups.set(label, []);
       groups.get(label).push(item);
     }
@@ -412,7 +430,7 @@
         row(name, 'Σ', sum('rx'), sum('tx'));
       }
       for (const item of entries) {
-        const protocol = item.protocol === 'other' ? tr('apps_other') : item.protocol;
+        const protocol = item.protocol === 'other' ? tr(item.gateway ? 'paths_mixed' : 'apps_other') : item.protocol;
         row(multi ? '' : name, protocol, item.rx, item.tx, multi);
       }
     }
