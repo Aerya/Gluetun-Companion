@@ -2828,6 +2828,7 @@ def settings():
                 MIN_INTERVAL_SECS, MAX_INTERVAL_SECS, MIN_HOURLY_RETENTION_DAYS,
                 SETTING_DEFAULTS as _TRAFFIC_DEFAULTS, get_monitor,
             )
+            set_setting('traffic_apps_enabled', '1' if request.form.get('traffic_apps_enabled') else '0')
             set_setting('traffic_monitor_enabled', '1' if request.form.get('traffic_monitor_enabled') else '0')
             for _key, _lo, _hi in (
                 ('traffic_monitor_interval', MIN_INTERVAL_SECS, MAX_INTERVAL_SECS),
@@ -2906,6 +2907,7 @@ def settings():
         'speedtest_warmup':      get_setting('speedtest_warmup', '1'),
         'speedtest_streams':     get_setting('speedtest_streams', '4'),
         'db_retention_days':     get_setting('db_retention_days', '30'),
+        'traffic_apps_enabled':          get_setting('traffic_apps_enabled', '0'),
         'traffic_monitor_enabled':       get_setting('traffic_monitor_enabled', '1'),
         'traffic_monitor_interval':      get_setting('traffic_monitor_interval', '5'),
         'traffic_hourly_retention_days': get_setting('traffic_hourly_retention_days', '90'),
