@@ -57,7 +57,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from . import docker_exec, traffic_apps, traffic_paths
+from . import docker_exec, traffic_apps, traffic_paths, traffic_relay
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,8 @@ _VPN_IFACE_PREFIXES = ('tun', 'wg', 'tap')
 
 SETTING_DEFAULTS: dict[str, str] = {
     'traffic_monitor_enabled': '1',
+    'traffic_relay_enabled': '0',
+    'traffic_relay_ports': '',
     'traffic_apps_enabled': '0',
     'traffic_paths_enabled': '0',
     'traffic_proxy_clients': '',
@@ -549,6 +551,8 @@ class TrafficMonitor:
         self._pending: dict[int, list] = {}
         self._app_pending = {}
         self._apps = traffic_apps.AppMeter()
+        self._relay = traffic_relay.Relay()
+        self._live_apps = {}
         self._paths = traffic_paths.PathMeter()
         self._pending_since_flush = False
         self._last_flush = 0.0
@@ -747,6 +751,8 @@ class TrafficMonitor:
         with get_db() as db:
             db.execute("DELETE FROM vpn_traffic_apps WHERE period='minute' AND bucket < ?",
                        (str(int(now - MINUTE_RETENTION_SECS)),))
+            db.execute("DELETE FROM vpn_traffic_apps WHERE period='hour' AND bucket < ?",
+                       (str(int(now - hourly_days * 86400)),))
             if daily_days > 0:
                 db.execute("DELETE FROM vpn_traffic_apps WHERE period='day' AND bucket < ?",
                            (local_day(now - daily_days * 86400),))
@@ -779,7 +785,8 @@ class TrafficMonitor:
         self._buffer.append((ts, rx_rate, tx_rate))
         cutoff = ts - LIVE_BUFFER_SECS
         while self._buffer and self._buffer[0][0] < cutoff:
-            self._buffer.popleft()
+            old = self._buffer.popleft()
+            self._live_apps.pop(round(old[0], 3), None)
 
     def process(self, reading: Reading, now: float, interval: float, bench: bool = False) -> Delta | None:
         """Apply one reading.  Returns the computed delta for ``ok`` readings."""
@@ -823,6 +830,24 @@ class TrafficMonitor:
                 )
             return delta
 
+    def _kinds(self):
+        kinds = set()
+        if self.enabled():
+            if self._setting('traffic_apps_enabled') == '1':
+                kinds.update((0, 1))
+                if self._setting('traffic_paths_enabled') == '1':
+                    kinds.update((traffic_paths.CLIENT, traffic_paths.GATEWAY))
+            if self._setting('traffic_relay_enabled') == '1':
+                kinds.add(traffic_relay.RELAY)
+        return kinds
+
+    def _collect_relay(self, samples):
+        with self._lock:
+            for key, counts in self._relay.drain().items():
+                traffic_apps.add(self._app_pending, key, counts)
+                traffic_apps.add(samples, key[1:], counts)
+                self._pending_since_flush = True
+
     def tick(self) -> float:
         """Run one collection step and return the delay before the next one."""
         now = self.clock()
@@ -830,9 +855,18 @@ class TrafficMonitor:
         if not self.enabled():
             self._apps.close()
             self._paths.close()
+            self._relay.close()
+            self._collect_relay({})
             self._on_disabled()
             return max(interval, 10)
+        if self._setting('traffic_relay_enabled') == '1':
+            self._relay.configure(self._setting('traffic_relay_ports'))
+        else:
+            self._relay.close()
         if now < self._retry_at:
+            self._collect_relay({})
+            if now - self._last_flush >= FLUSH_EVERY_SECS:
+                self.flush(now)
             return min(self._retry_at - now, interval * 6)
         reading = self.reader.read(self.container_name)
         samples = {}
@@ -848,6 +882,10 @@ class TrafficMonitor:
         with self._lock:
             delta = self.process(reading, now, interval, bench=self._benchmark_active())
             traffic_apps.record(self._app_pending, delta, samples)
+            self._collect_relay(samples)
+            if delta and delta.event in ('ok', 'wrap'):
+                self._live_apps[round(now, 3)] = traffic_apps.tooltip_rows(
+                    samples, delta.end - delta.start, self._kinds())
         if reading.state == 'forbidden':
             self._retry_at = now + FORBIDDEN_RETRY_SECS
             logger.warning(
@@ -883,6 +921,8 @@ class TrafficMonitor:
             self._pending_since_flush = True
             self._status = _Status(state='disabled')
             self._buffer.clear()
+            self._live_apps.clear()
+            self._relay.drain()
         self.flush()
 
     def reset(self) -> None:
@@ -909,6 +949,8 @@ class TrafficMonitor:
             self._app_pending = {}
             self._pending_since_flush = False
             self._buffer.clear()
+            self._live_apps.clear()
+            self._relay.drain()
             self._status.rx_rate = self._status.tx_rate = None
             self._loaded = True
             self._retry_at = 0.0
@@ -945,6 +987,8 @@ class TrafficMonitor:
             self._wake.clear()
         self._apps.close()
         self._paths.close()
+        self._relay.close()
+        self._collect_relay({})
         self.flush()
 
     # ── read side ──
@@ -972,6 +1016,9 @@ class TrafficMonitor:
                 [round(ts, 3), rx, tx] for ts, rx, tx in self._buffer
                 if since is None or ts > since
             ]
+            kinds = self._kinds()
+            sample_apps = [[row for row in self._live_apps.get(ts, ()) if row[1] in kinds]
+                           for ts, _, _ in samples]
             info = {
                 'iface': st.iface, 'provider': st.provider, 'protocol': st.protocol,
                 'last_event': st.last_event, 'last_sample_at': st.last_sample_at,
@@ -1027,7 +1074,7 @@ class TrafficMonitor:
                 'last_hour': {'rx': last_hour_rx, 'tx': last_hour_tx,
                               'total': last_hour_rx + last_hour_tx},
             },
-            'samples': samples,
+            'samples': samples, 'sample_apps': sample_apps,
             **info,
         }
 
@@ -1128,7 +1175,8 @@ class TrafficMonitor:
         if range_key == 'live':
             live = self.live()
             out['rate'] = {'width': None, 'points': [
-                {'t': ts, 'rx_rate': rx, 'tx_rate': tx} for ts, rx, tx in live['samples']]}
+                {'t': ts, 'rx_rate': rx, 'tx_rate': tx, 'apps': apps}
+                for (ts, rx, tx), apps in zip(live['samples'], live['sample_apps'], strict=True)]}
             # Rate samples carry no volume: the summary comes from the minute
             # buckets covering the same window (the chart has no volume panel).
             window_start = int(now - LIVE_BUFFER_SECS) // 60 * 60
@@ -1188,11 +1236,17 @@ class TrafficMonitor:
                 summary['peak_tx'] = _max(summary['peak_tx'], _max(p.get('peak_tx'), p.get('tx_rate')))
         summary['total'] = summary['rx'] + summary['tx']
         out['summary'] = summary
-        if self.enabled() and self._setting('traffic_apps_enabled') == '1':
+        kinds = self._kinds()
+        if kinds:
             with self._lock:
                 out['apps'] = traffic_apps.breakdown(
-                    range_key, src, self._app_pending, summary, self._apps.status,
-                    self._paths if self._setting('traffic_paths_enabled') == '1' else None)
+                    range_key, src, self._app_pending, summary,
+                    self._apps.status if 0 in kinds else None,
+                    self._paths if traffic_paths.CLIENT in kinds else None,
+                    self._relay if traffic_relay.RELAY in kinds else None, 0 in kinds)
+                if range_key != 'live':
+                    traffic_apps.annotate(out['rate'], self._app_pending, kinds, True)
+                    traffic_apps.annotate(out['volume'], self._app_pending, kinds, False)
         return out
 
     def prometheus_snapshot(self) -> dict:

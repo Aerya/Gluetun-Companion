@@ -150,6 +150,7 @@
     }
     opts.scales.x.ticks.callback = v => timeFmt(v);
     opts.plugins.tooltip.callbacks = {
+      afterBody: items => appLines(points[items[0]?.dataIndex], true),
       title: items => items.length ? timeFmt(items[0].parsed.x, true) : '',
       label: item => {
         const f = fmtRate(item.raw.bps);
@@ -185,6 +186,7 @@
     const opts = baseOptions(u.names[i]);
     opts.scales.x.ticks.maxTicksLimit = 12;
     opts.plugins.tooltip.callbacks = {
+      afterBody: items => appLines(points[items[0]?.dataIndex], false),
       label: item => ' ' + item.dataset.label + ' : ' + (item.raw === null ? '—' : fmtBytes(item.raw * div)),
     };
     const chart = new Chart(canvas, {
@@ -257,8 +259,8 @@
     let lastTs = null, chart = null, timer = null, mode = 'live', minuteChart = null;
     const WINDOW = 5 * 60;   // 5 minutes of real-time samples on the dashboard
 
-    function pushSamples(samples) {
-      samples.forEach(([t, rx, tx]) => points.push({ t, rx_rate: rx, tx_rate: tx }));
+    function pushSamples(samples, apps) {
+      samples.forEach(([t, rx, tx], i) => points.push({ t, apps: apps?.[i], rx_rate: rx, tx_rate: tx }));
       if (samples.length) lastTs = samples[samples.length - 1][0];
       const cutoff = (lastTs || 0) - WINDOW;
       while (points.length && points[0].t < cutoff) points.shift();
@@ -302,7 +304,7 @@
         .then(d => {
           lastInterval = d.interval;
           renderLive(root, d);
-          pushSamples(d.samples || []);
+          pushSamples(d.samples || [], d.sample_apps);
           drawLive();
           if (mode === '1h' && Date.now() - hourLoadedAt >= HOUR_REFRESH_MS) loadHour();
         })
@@ -355,7 +357,7 @@
     });
 
     document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
-    if (CONF.initial) { renderLive(root, CONF.initial); pushSamples(CONF.initial.samples || []); drawLive(); if (CONF.initial.samples && CONF.initial.samples.length) lastTs = CONF.initial.samples[CONF.initial.samples.length - 1][0]; }
+    if (CONF.initial) { renderLive(root, CONF.initial); pushSamples(CONF.initial.samples || [], CONF.initial.sample_apps); drawLive(); if (CONF.initial.samples && CONF.initial.samples.length) lastTs = CONF.initial.samples[CONF.initial.samples.length - 1][0]; }
     schedule(CONF.initial && CONF.initial.interval);
   }
 
@@ -374,75 +376,114 @@
     return d.toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' });
   }
 
+  function appLines(point, rate) {
+    if (!point?.apps?.length) return [];
+    function amount(n) {
+      if (!rate) return fmtBytes(n);
+      const f = fmtRate(n);
+      return f.value + ' ' + f.unit;
+    }
+    const tags = ['', tr('apps_proxy'), tr('paths_gateway'), 'proxy', tr('relay_short')];
+    const rows = point.apps;
+    const lines = rows.slice(0, 7).map(([name, kind, rx, tx]) =>
+      name + (tags[kind] ? ' · ' + tags[kind] : '') + '   ↓ ' + amount(rx) + '   ↑ ' + amount(tx));
+    if (rows.length > lines.length) lines.push('… +' + (rows.length - lines.length));
+    return lines;
+  }
+
   function renderApps(root, apps) {
     const panel = root.querySelector('[data-trf="apps"]');
-    panel.hidden = !apps;
-    root.querySelector('[data-trf="apps-hint"]').hidden = !!apps;
+    panel.hidden = !apps?.status;
+    root.querySelector('[data-trf="apps-hint"]').hidden = !!apps?.status;
+    root.querySelector('[data-trf="hover-hint"]').hidden = !apps;
+
+    function amount(cell, value, down, arrow = true) {
+      const span = document.createElement('span');
+      span.className = down ? 'trf-rx' : 'trf-tx';
+      span.textContent = (arrow ? (down ? '↓ ' : '↑ ') : '') + fmtBytes(value);
+      cell.append(span);
+    }
+    function empty(body, text) {
+      const cell = body.insertRow().insertCell();
+      cell.colSpan = 6;
+      cell.textContent = text;
+    }
+    for (const kind of ['relay', 'paths']) {
+      const box = root.querySelector('[data-trf="' + kind + '"]');
+      const data = apps?.[kind];
+      box.hidden = !data;
+      if (!data) continue;
+      const body = box.querySelector('tbody');
+      body.replaceChildren();
+      const status = box.querySelector('[data-trf="status"]');
+      const state = data.status || data.proxy;
+      status.textContent = tr((kind === 'relay' ? 'relay_' : 'paths_status_') + state);
+      status.className = state === 'active' ? 'text-success' : 'text-warning';
+      const clients = data.rows || data.clients;
+      for (const item of clients) {
+        const row = body.insertRow();
+        row.insertCell().textContent = item.name;
+        amount(row.insertCell(), item.rx, true, false);
+        amount(row.insertCell(), item.tx, false, false);
+      }
+      if (!clients.length) empty(body, tr('paths_empty'));
+    }
+    if (panel.hidden) return;
     const body = panel.querySelector('tbody');
     body.replaceChildren();
-    const proxyPanel = root.querySelector('[data-trf="paths"]');
-    const gateway = panel.querySelector('[data-trf="gateway-status"]');
-    const clients = proxyPanel.querySelector('tbody');
-    clients.replaceChildren();
-    proxyPanel.hidden = gateway.hidden = !apps?.paths;
-    if (!apps) return;
     const status = panel.querySelector('[data-trf="apps-status"]');
     status.textContent = tr('apps_' + apps.status);
     status.className = apps.status === 'active' ? 'text-success' : 'text-warning';
-
-    function row(name, protocol, rx, tx, detail, target = body) {
-      const line = target.insertRow();
-      if (detail) line.className = 'text-body-secondary';
-      const label = line.insertCell();
-      label.textContent = name;
-      label.className = 'text-break' + (detail ? '' : ' fw-semibold');
-      line.insertCell().textContent = protocol;
-      for (const [value, color] of [[rx, 'trf-rx'], [tx, 'trf-tx']]) {
-        const cell = line.insertCell();
-        cell.className = 'text-end text-nowrap ' + color;
-        cell.textContent = fmtBytes(value);
-      }
-    }
-
-    if (apps.paths) {
-      const paths = apps.paths;
-      gateway.textContent = tr('paths_gateway') + ' · ' + tr('paths_status_' + paths.gateway);
-      setText(proxyPanel, '[data-trf="proxy-status"]', tr('paths_status_' + paths.proxy));
-      for (const item of paths.clients) row(item.name, item.protocol, item.rx, item.tx, false, clients);
-      if (!paths.clients.length) {
-        const cell = clients.insertRow().insertCell();
-        cell.colSpan = 4;
-        cell.textContent = tr('paths_empty');
-      }
-    }
+    const gateway = panel.querySelector('[data-trf="gateway-status"]');
+    gateway.hidden = !apps.paths;
+    if (apps.paths) gateway.textContent = tr('paths_gateway') + ' · ' + tr('paths_status_' + apps.paths.gateway);
 
     const groups = new Map();
     for (const item of apps.rows) {
-      const label = item.name + (item.gateway ? ' (' + tr('paths_gateway') + ')' :
-        item.proxy ? ' (' + tr('apps_proxy') + ')' : '');
-      if (!groups.has(label)) groups.set(label, []);
-      groups.get(label).push(item);
+      const key = JSON.stringify([item.name, !!item.gateway, !!item.proxy]);
+      if (!groups.has(key)) groups.set(key, { item, total: {rx: 0, tx: 0} });
+      const group = groups.get(key);
+      group.total.rx += item.rx;
+      group.total.tx += item.tx;
+      group[item.gateway && item.protocol === 'other' ? 'mixed' : item.protocol] = item;
     }
-    for (const [name, entries] of groups) {
-      const multi = entries.length > 1;
-      if (multi) {
-        const sum = key => entries.reduce((acc, item) => acc + item[key], 0);
-        row(name, 'Σ', sum('rx'), sum('tx'));
+    const records = [...groups.values()];
+    records.sort((a, b) => b.total.rx + b.total.tx - a.total.rx - a.total.tx);
+    const columns = ['total', 'TCP', 'UDP'];
+    for (const key of ['other', 'mixed']) {
+      const visible = records.some(group => group[key]);
+      panel.querySelector('[data-trf="' + key + '"]').hidden = !visible;
+      if (visible) columns.push(key);
+    }
+    panel.querySelector('[data-trf="legend"]').hidden = columns.length === 3;
+    function row(name, group, gap = false) {
+      const line = body.insertRow();
+      if (gap) line.className = 'app-gap';
+      line.insertCell().textContent = name;
+      for (const key of columns) {
+        const cell = line.insertCell();
+        cell.dataset.label = key === 'total' ? tr('trf_total') :
+          key === 'other' ? tr('apps_other') : key === 'mixed' ? tr('paths_mixed') : key;
+        if (key === 'total') cell.className = 'app-total';
+        if (group[key]) {
+          amount(cell, group[key].rx, true);
+          amount(cell, group[key].tx, false);
+        } else {
+          cell.className = 'app-empty';
+          cell.textContent = '—';
+        }
       }
-      for (const item of entries) {
-        const protocol = item.protocol === 'other' ? tr(item.gateway ? 'paths_mixed' : 'apps_other') : item.protocol;
-        row(multi ? '' : name, protocol, item.rx, item.tx, multi);
-      }
     }
-    if (!groups.size) {
-      const cell = body.insertRow().insertCell();
-      cell.colSpan = 4;
-      cell.textContent = tr('apps_empty');
+    for (const group of records) {
+      const item = group.item;
+      row(item.name + (item.gateway ? ' · ' + tr('paths_gateway') :
+        item.proxy ? ' · ' + tr('apps_proxy') : ''), group);
     }
-    if (apps.rx > 0 || apps.tx > 0)
-      row(tr('apps_missing'), '—', Math.max(0, apps.rx), Math.max(0, apps.tx));
-    if (apps.rx < 0 || apps.tx < 0)
-      row(tr('apps_excess'), '—', Math.max(0, -apps.rx), Math.max(0, -apps.tx));
+    if (!records.length) empty(body, tr('apps_empty'));
+    for (const sign of [1, -1]) {
+      const rx = Math.max(0, sign * apps.rx), tx = Math.max(0, sign * apps.tx);
+      if (rx || tx) row(tr(sign === 1 ? 'apps_missing' : 'apps_excess'), {total: {rx, tx}}, true);
+    }
   }
 
   function initHistory(root) {
