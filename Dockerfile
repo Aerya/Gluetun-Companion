@@ -2,12 +2,12 @@ ARG BUILDPLATFORM=linux/amd64
 
 # Stage 1 — conserve le tag officiel comme référence de version. Dependabot et
 # le workflow Trivy peuvent ainsi continuer à le mettre à jour automatiquement.
-FROM --platform=$BUILDPLATFORM docker:29.10.1-cli AS docker-release
+FROM --platform=$BUILDPLATFORM docker:29.10.2-cli AS docker-release
 
 # Stage 2 — recompile la même version du Docker CLI avec la stdlib Go corrigée.
 # L'image officielle 29.6.1-cli embarque Go 1.26.4 (CVE-2026-39822). La version
 # exacte du CLI est lue depuis l'image officielle pour éviter un second pin.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS docker-bin
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS docker-bin
 
 # eMudhra: refresh both the CA sources and the generated bundle.
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle \
@@ -37,7 +37,7 @@ RUN cp vendor.mod go.mod \
 # binaire précompilé embarque encore des dépendances vulnérables. On garde donc
 # la même version fonctionnelle de Compose, recompilée avec les versions
 # corrigées signalées par Trivy.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS compose-bin
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS compose-bin
 
 # eMudhra: refresh both the CA sources and the generated bundle.
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle \
@@ -60,7 +60,7 @@ RUN go mod edit -require=github.com/containerd/containerd/v2@v2.2.5 \
          -o /out/docker-compose ./cmd
 
 # Collecteur facultatif. Seul le binaire statique rejoint Companion.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS traffic-bin
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS traffic-bin
 ARG TARGETARCH
 RUN apk add --no-cache clang linux-headers libbpf-dev
 WORKDIR /src
