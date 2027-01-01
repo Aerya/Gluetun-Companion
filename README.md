@@ -30,7 +30,7 @@ Gardez le proxy Docker sur un réseau privé réservé à Companion. L’exemple
 
 ## Comment vérifier la qualité du tunnel ?
 
-Dans **Paramètres → Trafic VPN**, activez la mesure de latence et choisissez une cible publique qui répond au ping (`1.1.1.1` par défaut). **Trafic** affiche la latence, la gigue et les pertes de paquets en direct et sur 1 h, 24 h, 7 jours ou 30 jours. [Fonctionnement et permissions](docs/Trafic-VPN.md#latence-du-tunnel).
+Dans **Paramètres → Trafic VPN**, activez la mesure de latence et choisissez une cible publique qui répond au ping (`1.1.1.1` par défaut). **Trafic** affiche la latence, la gigue et les pertes de paquets en direct et sur 1 h, 24 h, 7 jours ou 30 jours. Chaque série de 30 pings libère sa connexion à Docker dès sa fin, même si vous désactivez la mesure en cours de route. [Fonctionnement et permissions](docs/Trafic-VPN.md#latence-du-tunnel).
 
 Depuis le tableau de bord, lancez **Benchmark rapide** pour mesurer la réception et l’envoi sans changer de serveur, même avec `VPN_SERVICE_PROVIDER=custom` et un fichier `wg0.conf`. Le résultat en réception reste disponible si l’envoi échoue. Pour les téléchargements Cloudflare, Companion demande 25 Mo à la fois et passe à 10 Mo en cas de refus HTTP 403.
 

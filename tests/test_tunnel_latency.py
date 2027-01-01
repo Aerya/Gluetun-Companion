@@ -1,8 +1,14 @@
+import http.client
+import socket
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
+
+import requests
+import urllib3
+from docker.types import CancellableStream
 
 from app import database, tunnel_latency as tl
 
@@ -175,16 +181,45 @@ class MonitorTest(unittest.TestCase):
 
 
 class DockerPingerTest(unittest.TestCase):
-    def pinger(self, chunks):
+    def pinger(self, chunks, *, stream=None):
         client = MagicMock()
         client.api.base_url = 'http://latency-test'
         missing = Exception()
         missing.status_code = 404
-        self.stream = MagicMock()
-        self.stream.__iter__.return_value = iter(chunks)
-        client.api.exec_start.side_effect = [missing, self.stream]
+        if stream is None:
+            stream = MagicMock()
+            stream.__iter__.return_value = iter(chunks)
+        self.stream = stream
+        client.api.exec_start.side_effect = [missing, stream]
         client.api.exec_create.return_value = {'Id': 'x'}
         return tl.DockerPinger(lambda: client), client.api
+
+    def test_docker_exec_releases_http_reader_before_garbage_collection(self):
+        # The Docker SDK closes the socket, but its HTTP file object can keep
+        # the descriptor alive until cyclic GC. Exercise the real wrappers.
+        sock, peer = socket.socketpair()
+        self.addCleanup(sock.close)
+        self.addCleanup(peer.close)
+        response = requests.Response()
+        reader = http.client.HTTPResponse(sock)
+        self.addCleanup(reader.close)
+        response.raw = urllib3.HTTPResponse(body=reader, original_response=reader,
+                                            preload_content=False)
+        reader.fp.raw._response = response  # docker.APIClient._get_raw_response_socket
+        stream = CancellableStream(iter([b'PING a\n']), response)
+        pinger, _ = self.pinger([], stream=stream)
+        self.assertEqual(list(pinger.lines('gluetun', '1.1.1.1')), ['PING a'])
+        self.assertTrue(response.raw.closed)
+        self.assertEqual(sock.fileno(), -1)
+
+    def test_cancelling_a_burst_closes_response_even_if_socket_is_gone(self):
+        pinger, _ = self.pinger([b'PING a\n', b'next\n'])
+        self.stream.close.side_effect = OSError('socket already closed')
+        lines = pinger.lines('gluetun', '1.1.1.1')
+        self.assertEqual(next(lines), 'PING a')
+        lines.close()
+        self.stream.close.assert_called_once()
+        self.stream._response.close.assert_called_once()
 
     def test_lines_are_joined_across_chunks(self):
         pinger, api = self.pinger([b'PING a\n64 by', b'tes\nend'])
