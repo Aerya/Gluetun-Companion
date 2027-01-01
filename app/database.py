@@ -96,6 +96,18 @@ def init_db(db_path: str):
                 best_server    TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS benchmark_resume (
+                cycle_id INTEGER PRIMARY KEY REFERENCES benchmark_cycles(id) ON DELETE CASCADE,
+                plan     TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS benchmark_steps (
+                cycle_id INTEGER NOT NULL REFERENCES benchmark_resume(cycle_id) ON DELETE CASCADE,
+                name     TEXT NOT NULL,
+                state    TEXT NOT NULL,
+                scores   TEXT,
+                PRIMARY KEY (cycle_id, name)
+            );
+
             CREATE TABLE IF NOT EXISTS settings (
                 key   TEXT PRIMARY KEY,
                 value TEXT
@@ -574,7 +586,8 @@ def init_db(db_path: str):
             "SELECT value FROM settings WHERE key='benchmark_history_repaired_v1'"
         ).fetchone()
         if not history_repaired:
-            db.execute('DELETE FROM benchmark_cycles WHERE finished_at IS NULL')
+            db.execute('DELETE FROM benchmark_cycles WHERE finished_at IS NULL '
+                       'AND id NOT IN (SELECT cycle_id FROM benchmark_resume)')
             cycles = db.execute(
                 '''SELECT id, started_at, finished_at FROM benchmark_cycles
                    WHERE finished_at IS NOT NULL

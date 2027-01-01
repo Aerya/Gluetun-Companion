@@ -877,6 +877,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         'progress_tracker_discovery':      'Découverte trackers BitTorrent',
         'progress_no_active_server':       'Aucun serveur actif à tester',
         'progress_no_server_in_scope':     'Aucun serveur restant dans le périmètre',
+        'progress_benchmark_resumed':      'Benchmark repris après redémarrage ({done}/{total} serveurs traités)',
         'progress_servers_selected':       '{count} serveur(s) sélectionné(s)',
         'progress_test_progress':          'Test {idx}/{total} : {name}',
         'progress_skip_no_profile':        'Ignoré {name} : serveur sans profil VPN',
@@ -2365,6 +2366,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         'progress_tracker_discovery':      'BitTorrent tracker discovery',
         'progress_no_active_server':       'No active server to test',
         'progress_no_server_in_scope':     'No server left in scope',
+        'progress_benchmark_resumed':      'Benchmark resumed after restart ({done}/{total} servers processed)',
         'progress_servers_selected':       '{count} server(s) selected',
         'progress_test_progress':          'Test {idx}/{total}: {name}',
         'progress_skip_no_profile':        'Skipped {name}: server has no VPN profile',
@@ -3107,6 +3109,8 @@ TRANSLATIONS['en'].update({'setup_profile_hint': 'Choose the profile to test. Fo
 # Live tunnel latency
 TRANSLATIONS['fr'].update({
     'lat_title': 'Latence du tunnel',
+    'news_resume_title': 'Reprise des benchmarks après une mise à jour',
+    'news_resume': 'Après un redémarrage, Companion reprend le benchmark complet dans l’ordre prévu. Les mesures déjà enregistrées comptent pour le classement final. Un arrêt volontaire reste définitif.',
     'news_latency': 'Dans Paramètres → Trafic VPN, activez la mesure de latence et choisissez une cible. La page Trafic affiche la latence, la gigue et les pertes de paquets en direct et sur 30 jours.',
     'news_quick': 'Le benchmark rapide manuel mesure la réception et l’envoi sans changer de serveur, même avec un profil WireGuard personnalisé. Si Cloudflare refuse une requête de 25 Mo, Companion réessaie avec 10 Mo.',
     'news_latency_credit': 'Ces quatre améliorations sont issues du travail de',
@@ -3138,6 +3142,8 @@ TRANSLATIONS['fr'].update({
 })
 TRANSLATIONS['en'].update({
     'lat_title': 'Tunnel latency',
+    'news_resume_title': 'Resuming benchmarks after an update',
+    'news_resume': 'After a restart, Companion resumes the full benchmark in the original order. Saved measurements count toward the final ranking. A benchmark you stop stays stopped.',
     'news_latency': 'In Settings → VPN traffic, enable latency monitoring and choose a target. Traffic shows live latency, jitter and packet loss with up to 30 days of history.',
     'news_quick': 'The manual quick benchmark measures download and upload speeds without switching servers, even with a custom WireGuard profile. If Cloudflare rejects a 25 MB request, Companion retries with 10 MB.',
     'news_latency_credit': 'These four improvements were contributed by',

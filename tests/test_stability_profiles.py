@@ -107,7 +107,8 @@ def test_announcement_uses_saved_language(client, lang, browser, title, single, 
         html = client.get('/', headers={'Accept-Language': browser}).get_data(as_text=True)
     assert f'id="whatsNewTitle">{title}<' in html
     assert dismiss in html
-    assert 'companion_news_latency_v1' in html
+    assert 'companion_news_resume_v1' in html
+    assert ('Reprise des benchmarks' if lang == 'fr' else 'Resuming benchmarks') in html
     assert 'https://github.com/CrispCrew/Gluetun-Companion' in html
     assert ('la gigue' if lang == 'fr' else 'jitter') in html
     assert ('25 Mo' if lang == 'fr' else '25 MB') in html
