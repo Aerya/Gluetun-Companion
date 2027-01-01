@@ -8,6 +8,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.calendarinterval import CalendarIntervalTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from . import benchmark_resume as checkpoint
 from .manual_switch import pending as manual_switch_pending, generation as manual_switch_generation
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,7 @@ _observation_watchdog_state: str | None = None
 # Set via request_stop() from the REST API; cleared at the start of every
 # benchmark cycle so stale signals don't bleed into the next run.
 _stop_event = threading.Event()
+_shutting_down = threading.Event()
 
 
 @contextmanager
@@ -268,6 +270,7 @@ def _test_one_server(
     warmup: float,
     dl_streams: int,
     wg_profile: 'dict | None' = None,
+    cycle_id: int | None = None,
 ) -> dict:
     """
     Full test cycle for one server: switch → wait → probe IPs → DL → UL → LAT.
@@ -403,7 +406,7 @@ def _test_one_server(
 
     _record_test(
         server_name,
-        success=True,
+        success=True, cycle_id=cycle_id,
         download_mbps=dl_median,
         upload_mbps=ul_median,
         latency_ms=lat_median,
@@ -442,6 +445,7 @@ def _test_one_server_sidecar(
     sidecar_method: str = 'dual',
     sidecar_iperf_fallback: str = '1',
     extra_env: 'dict[str, str] | None' = None,
+    cycle_id: int | None = None,
 ) -> dict:
     """
     Full sidecar test cycle for one server:
@@ -578,7 +582,7 @@ def _test_one_server_sidecar(
 
         _record_test(
             server_name,
-            success=True,
+            success=True, cycle_id=cycle_id,
             download_mbps=dl_median,
             upload_mbps=ul_median,
             latency_ms=lat_median,
@@ -634,11 +638,12 @@ def _wait_for_sidecar_sessions(seconds: int) -> None:
     deadline = time.monotonic() + seconds
     try:
         while time.monotonic() < deadline:
-            if _stop_event.is_set() or manual_switch_pending():
+            if _shutting_down.is_set() or _stop_event.is_set() or manual_switch_pending():
                 break
             _stop_event.wait(min(1, max(0, deadline - time.monotonic())))
     finally:
-        set_setting('benchmark_settle_until', '')
+        if not _shutting_down.is_set():
+            set_setting('benchmark_settle_until', '')
 
 
 def _test_direct_proxy(
@@ -786,6 +791,7 @@ def _test_server_with_retry(
     max_retries: int,
     timeout_secs: int,
     wg_profile: 'dict | None' = None,
+    cycle_id: int | None = None,
 ) -> dict | None:
     """
     Wraps _test_one_server with retries and a deadline for accepting results.
@@ -801,7 +807,7 @@ def _test_server_with_retry(
             server_name, filter_type, container, compose_dir, project,
             proxy_host, proxy_port, proxy_user, proxy_pass,
             wait_secs, dl_duration, dl_samples, lat_samples, warmup, dl_streams,
-            wg_profile,
+            wg_profile, cycle_id=cycle_id,
         )
         try:
             # Poll in short intervals so a stop request interrupts mid-test
@@ -815,7 +821,7 @@ def _test_server_with_retry(
                     result = future.result(timeout=min(_STOP_POLL, remaining))
                     break   # completed successfully
                 except FuturesTimeout:
-                    if _stop_event.is_set() or manual_switch_pending():
+                    if _shutting_down.is_set() or _stop_event.is_set() or manual_switch_pending():
                         logger.info(
                             '  %s: stop requested — waiting for production test cleanup',
                             server_name,
@@ -845,7 +851,9 @@ def _test_server_with_retry(
                     logger.info('  %s: stop requested during retry delay', server_name)
                     return None
 
-    _record_test(server_name, success=False, error=last_err)
+    if _shutting_down.is_set():
+        return None
+    _record_test(server_name, cycle_id=cycle_id, success=False, error=last_err)
     return None
 
 
@@ -864,10 +872,11 @@ def _test_server_sidecar_with_retry(
     sidecar_method: str = 'dual',
     sidecar_iperf_fallback: str = '1',
     extra_env: 'dict[str, str] | None' = None,
+    cycle_id: int | None = None,
 ) -> dict | None:
     last_err = 'Unknown error'
     for attempt in range(max_retries + 1):
-        if _stop_event.is_set() or manual_switch_pending():
+        if _shutting_down.is_set() or _stop_event.is_set() or manual_switch_pending():
             logger.info('  %s: stop requested before sidecar test', server_name)
             return None
         try:
@@ -876,7 +885,7 @@ def _test_server_sidecar_with_retry(
                 real_container, sidecar_image, sidecar_host, sidecar_port,
                 wait_secs, dl_duration, dl_streams, sidecar_method,
                 sidecar_iperf_fallback,
-                extra_env,
+                extra_env, cycle_id=cycle_id,
             )
         except Exception as exc:
             last_err = str(exc)
@@ -889,7 +898,9 @@ def _test_server_sidecar_with_retry(
                     logger.info('  %s: stop requested during sidecar retry delay', server_name)
                     return None
 
-    _record_test(server_name, success=False, error=last_err, method='sidecar')
+    if _shutting_down.is_set():
+        return None
+    _record_test(server_name, cycle_id=cycle_id, success=False, error=last_err, method='sidecar')
     return None
 
 
@@ -960,6 +971,9 @@ def _restore_configured_trigger(app) -> None:
 def run_benchmark(app):
     """Scheduled entry point — respects auto_benchmark and adaptive scheduling."""
     from .database import get_setting, get_db
+    if get_setting('benchmark_mode', '') == 'benchmark' and get_setting('benchmark_running') == '1':
+        logger.info('Skipping overlapping scheduled benchmark')
+        return
     if get_setting('auto_benchmark', '1') != '1':
         logger.info('Auto benchmark disabled — skipping scheduled run')
         return
@@ -1350,48 +1364,8 @@ def _port_conflict(port):
     return True
 
 
-def _do_benchmark(
-    app,
-    skip_quick_check: bool = False,
-    observation: bool = False,
-    trigger: str | None = None,
-):
-    """Run one benchmark cycle.
-
-    ``trigger`` is stored in ``speed_tests.test_trigger`` for every test of the
-    cycle so the history shows why it ran: ``'scheduled'``, ``'api'``,
-    ``'import'``, ``'docker_event_benchmark'`` or ``None`` (manual button).
-    Observation cycles always record ``'observation'``.
-    """
-    global _current_test_trigger
-    import json as _json
-    from .database import get_db, get_setting, set_setting
-    from .gluetun import (
-        FILTER_VARS, switch_server, wait_for_vpn,
-        get_public_ips, get_current_filters, format_filters,
-        restart_network_dependents, restart_containers_in_order,
-        stop_containers, start_stopped_containers,
-        list_network_dependents, list_network_dependents_for_recreate,
-    )
-
-    # Recheck before catalogue downloads or any benchmark state changes.
-    if observation and not _has_observation_work_left():
-        logger.info('Continuous observation waiting: no eligible server needs testing')
-        return 0
-
-    _stop_event.clear()   # reset any leftover stop signal from a previous run
-    set_setting('benchmark_stop_requested', '0')
-    _current_test_trigger = 'observation' if observation else trigger
-    set_setting('benchmark_running', '1')
-    cycle_start = time.time()
-    set_setting('benchmark_started_at', str(cycle_start))
-    set_setting('benchmark_mode', 'observation' if observation else 'benchmark')
-    set_setting('benchmark_total_servers', '0')
-    set_setting('benchmark_done_servers', '0')
-    set_setting('benchmark_next_server', '')
-    set_setting('benchmark_log_lines', '[]')
-    _progress_log('progress_observation_started' if observation else 'progress_benchmark_started')
-
+def _refresh_before_benchmark(app):
+    from .database import get_setting, set_setting
     # ── Catalogue refresh ───────────────────────────────────────────────────
     # Prefer mounted Gluetun JSON files because they are the exact catalogue
     # loaded by the user's Gluetun container; fall back to the public sidecar
@@ -1465,6 +1439,56 @@ def _do_benchmark(
     except Exception as _cat_exc:
         logger.warning('catalogue: refresh error — %s', _cat_exc)
 
+
+def _do_benchmark(
+    app,
+    skip_quick_check: bool = False,
+    observation: bool = False,
+    trigger: str | None = None,
+    resume: checkpoint.Resume | None = None,
+):
+    """Run one benchmark cycle.
+
+    ``trigger`` is stored in ``speed_tests.test_trigger`` for every test of the
+    cycle so the history shows why it ran: ``'scheduled'``, ``'api'``,
+    ``'import'``, ``'docker_event_benchmark'`` or ``None`` (manual button).
+    Observation cycles always record ``'observation'``.
+    """
+    global _current_test_trigger
+    import json as _json
+    from .database import get_db, get_setting, set_setting
+    from .gluetun import (
+        FILTER_VARS, switch_server, wait_for_vpn,
+        get_public_ips, get_current_filters, format_filters,
+        restart_network_dependents, restart_containers_in_order,
+        stop_containers, start_stopped_containers,
+        list_network_dependents, list_network_dependents_for_recreate,
+    )
+
+    # Recheck before catalogue downloads or any benchmark state changes.
+    if observation and not _has_observation_work_left():
+        logger.info('Continuous observation waiting: no eligible server needs testing')
+        return 0
+
+    if resume:
+        trigger = resume.plan['trigger']
+        skip_quick_check = True
+    else:
+        _stop_event.clear()
+        set_setting('benchmark_stop_requested', '0')
+    _current_test_trigger = 'observation' if observation else trigger
+    set_setting('benchmark_running', '1')
+    cycle_start = resume.plan['started'] if resume else time.time()
+    set_setting('benchmark_started_at', str(cycle_start))
+    set_setting('benchmark_mode', 'observation' if observation else 'benchmark')
+    set_setting('benchmark_total_servers', '0')
+    set_setting('benchmark_done_servers', '0')
+    set_setting('benchmark_next_server', '')
+    set_setting('benchmark_log_lines', '[]')
+    if not resume:
+        _progress_log('progress_observation_started' if observation else 'progress_benchmark_started')
+        _refresh_before_benchmark(app)
+
     # These are needed in the finally block (and before quick check), so define early.
     container   = app.config['GLUETUN_CONTAINER']
     compose_dir = app.config['COMPOSE_DIR']
@@ -1518,6 +1542,10 @@ def _do_benchmark(
     quick_check_mode      = get_setting('quick_check_mode', '0') == '1'
     quick_check_threshold = float(get_setting('quick_check_threshold', '15'))
     qc_info: dict | None = None   # populated if quick check fails and triggers full bench
+    if resume:
+        qc_info = resume.plan['quick_check']
+        auto_sw = auto_sw and resume.plan['auto_switch']
+        sidecar_proxy_fallback = sidecar_proxy_fallback and resume.plan['fallback']
     if quick_check_mode and not skip_quick_check and not observation:
         logger.info('Quick check mode enabled (threshold ±%.0f%%) — testing current server first', quick_check_threshold)
         qc_passed, qc_server, qc_dl, qc_last_dl = _quick_check(
@@ -1561,7 +1589,7 @@ def _do_benchmark(
 
     # Send this after a quick check has confirmed that a full cycle is needed,
     # but before tracker discovery or stopping any configured containers.
-    if _notif_bench_start and not observation:
+    if _notif_bench_start and not observation and not resume:
         from .notify import send_benchmark_start_notification
         send_benchmark_start_notification(
             sidecar_mode=sidecar_mode,
@@ -1574,7 +1602,7 @@ def _do_benchmark(
             mention_level=_mention_level,
         )
 
-    if tracker_checks_enabled and not observation:
+    if tracker_checks_enabled and not observation and not resume:
         try:
             from .torrent_trackers import discover_trackers
             _progress_log('progress_tracker_discovery')
@@ -1602,10 +1630,11 @@ def _do_benchmark(
     else:
         logger.info('=== Benchmark cycle started (origin: %s) ===', _current_test_trigger or 'manual')
 
+    cycle_id = resume.cycle_id if resume else None
     try:
         with get_db() as db:
             servers = db.execute(
-                'SELECT s.name, s.filter_type, s.vpn_profile_id, '
+                'SELECT s.id, s.name, s.filter_type, s.vpn_profile_id, '
                 '       vp.provider AS vp_provider, vp.name AS vp_name, '
                 '       vp.enabled AS vp_enabled, vp.rotation_allowed AS vp_rotation_allowed '
                 'FROM servers s '
@@ -1616,27 +1645,61 @@ def _do_benchmark(
                 'ORDER BY s.name'
             ).fetchall()
 
-        if not servers:
+        if not servers and not resume:
             logger.info('No enabled servers — skipping benchmark')
             _progress_log('progress_no_active_server')
             return 0
 
         servers = _filter_benchmark_candidates(servers)
 
-        servers = _apply_benchmark_scope(servers, observation=observation)
+        guard_red = get_setting('exclude_red', '0') == '1'
+        if resume:
+            servers = resume.select(servers)
+            # A sidecar-only cycle never owns the production VPN.
+            _orig_prod_filters = resume.plan['filters'] if not sidecar_mode or sidecar_proxy_fallback else None
+        else:
+            servers = _apply_benchmark_scope(servers, observation=observation)
+            if not servers:
+                logger.info('No servers left after pre-filters, skipping benchmark')
+                _progress_log('progress_no_server_in_scope')
+                return 0
+            _orig_prod_filters = get_current_filters(container) if sidecar_mode or guard_red else None
+            with get_db() as db:
+                cycle_id = db.execute(
+                    'INSERT INTO benchmark_cycles (started_at) VALUES (CURRENT_TIMESTAMP)'
+                ).lastrowid
+                if not observation:
+                    checkpoint.begin(db, cycle_id, servers, container=container, trigger=trigger,
+                                     started=cycle_start, sidecar=sidecar_mode,
+                                     fallback=sidecar_proxy_fallback, auto_switch=auto_sw,
+                                     filters=_orig_prod_filters, quick_check=qc_info)
 
-        if not servers:
-            logger.info('No servers left after pre-filters — skipping benchmark')
-            _progress_log('progress_no_server_in_scope')
-            return 0
-        with get_db() as db:
-            cycle_id = db.execute(
-                'INSERT INTO benchmark_cycles (started_at) VALUES (CURRENT_TIMESTAMP)'
-            ).lastrowid
-        report = {row['name']: 'queue_cancelled' for row in servers}
-        set_setting('benchmark_total_servers', str(len(servers)))
-        set_setting('benchmark_done_servers', '0')
-        _progress_log('progress_servers_selected', count=len(servers))
+        saved_cycle = None if observation else cycle_id
+        steps = resume.steps if resume else {}
+        report = resume.report() if resume else {row['name']: 'queue_cancelled' for row in servers}
+        total = len(report)
+        results = []
+        pending = []
+        for row in servers:
+            name = row['name']
+            state, scores = steps.get(name, (None, None))
+            if state not in checkpoint.FINAL:
+                pending.append(row)
+                continue
+            report[name] = state
+            if state == 'queue_ok' and scores:
+                results.append(dict(scores, server=name, filter_type=row['filter_type']))
+        done = total - len(pending)
+        set_setting('benchmark_total_servers', str(total))
+        set_setting('benchmark_done_servers', str(done))
+        if resume:
+            logger.info('Resuming benchmark #%d (%d/%d processed)', cycle_id, done, total)
+            _progress_log('progress_benchmark_resumed', done=done, total=total)
+            remaining = int(resume.settle_until - time.time() + 0.999)
+            if remaining > 0 and sidecar_mode and pending:
+                _wait_for_sidecar_sessions(remaining)
+        else:
+            _progress_log('progress_servers_selected', count=total)
 
         # ── Load WireGuard profile vars for each distinct vpn_profile_id ─────
         # Decrypts secrets once per profile and builds a lookup table so each
@@ -1728,41 +1791,39 @@ def _do_benchmark(
                 ),
             )
 
-        results: list[dict] = []
-
-        # Snapshot the real production server so we can restore it if a sidecar
-        # speed test falls back to the HTTP proxy.  The proxy test path switches
-        # the real Gluetun to the candidate (to route the test through it) and
-        # leaves it there — only meaningful in sidecar mode, since proxy mode is
-        # expected to move Gluetun on its own.
-        guard_red = get_setting('exclude_red', '0') == '1'
-        _orig_prod_filters = get_current_filters(container) if sidecar_mode or guard_red else None
-
         # Pull the sidecar image once for the whole cycle (best-effort).  Per-server
         # tests then reuse the cached image instead of pulling (and deleting) it for
         # every server, which hammered the registry/DNS and made each test fail on a
         # transient DNS hiccup (→ proxy fallback → unwanted server switch).
-        if sidecar_mode and servers and _port_conflict(sidecar_port):
+        need_sidecar = sidecar_mode and any(row['name'] not in steps for row in pending)
+        if need_sidecar and _port_conflict(sidecar_port):
+            for row in pending:
+                if row['name'] not in steps:
+                    report[row['name']] = 'queue_port'
             with get_db() as db:
-                db.execute('UPDATE benchmark_cycles SET finished_at=CURRENT_TIMESTAMP, report=? WHERE id=?',
-                           (_json.dumps(dict.fromkeys(report, 'queue_port')), cycle_id))
+                db.execute('UPDATE benchmark_cycles SET finished_at=CURRENT_TIMESTAMP, report=?, servers_tested=? WHERE id=?',
+                           (_json.dumps(report), list(report.values()).count('queue_ok'), cycle_id))
+                checkpoint.clear(db, cycle_id)
             return
-        if sidecar_mode and servers:
+        if need_sidecar:
             from .gluetun import pull_sidecar_image
             pull_sidecar_image(sidecar_image)
 
-        for idx, row in enumerate(servers, start=1):
+        for pos, row in enumerate(pending):
+            idx = done + pos + 1
+            if _shutting_down.is_set():
+                return
             if _stop_event.is_set() or manual_switch_pending():
                 logger.info(
                     'Benchmark aborted by user — %d/%d server(s) tested',
-                    len(results), len(servers),
+                    len(results), total,
                 )
                 break
             set_setting('benchmark_current_server', row['name'])
             set_setting('benchmark_done_servers', str(idx - 1))
-            next_server = servers[idx]['name'] if idx < len(servers) else ''
+            next_server = pending[pos + 1]['name'] if pos + 1 < len(pending) else ''
             set_setting('benchmark_next_server', next_server)
-            _progress_log('progress_test_progress', idx=idx, total=len(servers), name=row['name'])
+            _progress_log('progress_test_progress', idx=idx, total=total, name=row['name'])
 
             # Resolve VPN profile extra_env for this server (None if no profile)
             _pid = row['vpn_profile_id']
@@ -1775,7 +1836,13 @@ def _do_benchmark(
             if _penv and _penv.get('vpn_type') == 'openvpn':
                 _sidecar_reuse = True
 
-            if sidecar_mode:
+            state, scores = steps.get(row['name'], (None, None))
+            if state == 'measured':
+                # The speed test committed before the previous worker stopped.
+                result = dict(scores, server=row['name'], filter_type=row['filter_type'])
+            elif state == 'failed' or (state == 'sidecar_failed' and not sidecar_proxy_fallback):
+                result = None
+            elif sidecar_mode and state != 'sidecar_failed':
                 if not _effective_sidecar.get('WIREGUARD_PRIVATE_KEY') and not _sidecar_reuse:
                     _skip_reason = (
                         f'no sidecar key or reuse option for profile #{_pid}'
@@ -1792,7 +1859,7 @@ def _do_benchmark(
                             proxy_host, proxy_port, proxy_user, proxy_pass,
                             wait_secs, dl_duration, dl_samples, lat_samples,
                             warmup, dl_streams, max_retries, timeout_secs,
-                            wg_profile=_penv,
+                            wg_profile=_penv, cycle_id=saved_cycle,
                         )
                     else:
                         logger.info(
@@ -1801,6 +1868,9 @@ def _do_benchmark(
                         )
                         set_setting('benchmark_done_servers', str(idx))
                         report[row['name']] = 'queue_key' if _pid else 'queue_missing'
+                        if saved_cycle is not None:
+                            with get_db() as db:
+                                checkpoint.record(db, saved_cycle, row['name'], report[row['name']])
                         if _pid:
                             _progress_log('progress_skip_no_sidecar_key', name=row['name'], profile_id=_pid)
                         else:
@@ -1815,9 +1885,10 @@ def _do_benchmark(
                         container, sidecar_image, sidecar_host, sidecar_port,
                         wait_secs, dl_duration, dl_streams, max_retries, timeout_secs,
                         sidecar_method, sidecar_iperf_fallback,
-                        extra_env=_sidecar_env,
+                        extra_env=_sidecar_env, cycle_id=saved_cycle,
                     )
-                    if result is None and sidecar_proxy_fallback:
+                    if (result is None and sidecar_proxy_fallback and not _shutting_down.is_set()
+                            and not _stop_event.is_set() and not manual_switch_pending()):
                         logger.info('Sidecar failed for %s — falling back to HTTP proxy', row['name'])
                         result = _test_server_with_retry(
                             row['name'], row['filter_type'],
@@ -1825,7 +1896,7 @@ def _do_benchmark(
                             proxy_host, proxy_port, proxy_user, proxy_pass,
                             wait_secs, dl_duration, dl_samples, lat_samples,
                             warmup, dl_streams, max_retries, timeout_secs,
-                            wg_profile=_penv,
+                            wg_profile=_penv, cycle_id=saved_cycle,
                         )
             else:
                 result = _test_server_with_retry(
@@ -1834,8 +1905,10 @@ def _do_benchmark(
                     proxy_host, proxy_port, proxy_user, proxy_pass,
                     wait_secs, dl_duration, dl_samples, lat_samples,
                     warmup, dl_streams, max_retries, timeout_secs,
-                    wg_profile=_penv,   # pass profile so switch_server writes WG creds
+                    wg_profile=_penv, cycle_id=saved_cycle,   # pass profile so switch_server writes WG creds
                 )
+            if _shutting_down.is_set():
+                return
             if result:
                 report[row['name']] = 'queue_ok'
                 results.append(result)
@@ -1862,7 +1935,8 @@ def _do_benchmark(
                         result['tracker_ok'] = False
                         result['tracker_check'] = {'error': str(exc)}
                         logger.warning('Tracker check for %s failed: %s', row['name'], exc)
-                _update_consecutive_failures(row['name'], success=True, threshold=auto_exclude)
+                _update_consecutive_failures(row['name'], success=True, threshold=auto_exclude,
+                                             cycle_id=saved_cycle, result=result)
             else:
                 if _stop_event.is_set() or manual_switch_pending():
                     logger.info(
@@ -1874,7 +1948,7 @@ def _do_benchmark(
                 report[row['name']] = 'queue_failed'
                 _progress_log('progress_server_failed', name=row['name'])
                 _excluded_failures = _update_consecutive_failures(
-                    row['name'], success=False, threshold=auto_exclude
+                    row['name'], success=False, threshold=auto_exclude, cycle_id=saved_cycle
                 )
                 if _excluded_failures and _notif_exclude:
                     from .notify import send_auto_exclude_notification
@@ -1889,6 +1963,19 @@ def _do_benchmark(
                         mention_level=_mention_level,
                     )
             set_setting('benchmark_done_servers', str(idx))
+
+        if _shutting_down.is_set():
+            return
+        tested = list(report.values()).count('queue_ok')
+        # Never replay a final notification, a production switch or a restore.
+        if saved_cycle is not None:
+            with get_db() as db:
+                checkpoint.clear(db, saved_cycle)
+                db.execute('''UPDATE benchmark_cycles SET finished_at=CURRENT_TIMESTAMP,
+                              duration_secs=?, servers_tested=?, report=? WHERE id=?''',
+                           (round(time.time() - cycle_start, 1), tested, _json.dumps(report), cycle_id))
+        if _stop_event.is_set() or manual_switch_pending():
+            auto_sw = False
 
         # ── No successful result at all → notify failure ─────────────────────
         if not results and _notif_bench_fail and not observation and not _stop_event.is_set():
@@ -2336,7 +2423,7 @@ def _do_benchmark(
                 '''UPDATE benchmark_cycles
                    SET finished_at=CURRENT_TIMESTAMP, duration_secs=?, servers_tested=?, best_server=?, report=?
                    WHERE id=?''',
-                (duration_secs, len(results), best_server_label, _json.dumps(report), cycle_id),
+                (duration_secs, tested, best_server_label, _json.dumps(report), cycle_id),
             )
 
         if _notif_bench_end and results and not observation:
@@ -2406,6 +2493,11 @@ def _do_benchmark(
 
         return len(results)
 
+    except Exception:
+        if cycle_id and not observation and not _shutting_down.is_set():
+            with get_db() as db:
+                checkpoint.clear(db, cycle_id)
+        raise
     finally:
         # Always restart paused containers — even if the benchmark failed or
         # was interrupted — so the user's downloads resume automatically.
@@ -2424,7 +2516,8 @@ def _do_benchmark(
                 'Paused containers restarted: %d/%d',
                 len(_resumed), len(pause_containers),
             )
-        _clear_benchmark_running()
+        if not _shutting_down.is_set():
+            _clear_benchmark_running()
         _current_test_trigger = None
         set_setting('benchmark_current_server', '')
         set_setting('benchmark_next_server', '')
@@ -2682,6 +2775,7 @@ def _record_test(
     dns_latency_ms: float | None = None,
     trigger: str | None = None,
     dl_single_mbps: float | None = None,
+    cycle_id: int | None = None,
 ):
     from .database import get_db
     if trigger is None:
@@ -2701,6 +2795,15 @@ def _record_test(
              jitter_ms, packet_loss_pct, ping_min_ms, ping_max_ms, dns_latency_ms,
              trigger, dl_single_mbps),
         )
+
+        # Save the measurement before the sidecar disconnect delay, in the
+        # very transaction that makes this test visible in history.
+        if cycle_id is not None:
+            state = 'measured' if success else ('sidecar_failed' if method == 'sidecar' else 'failed')
+            checkpoint.record(db, cycle_id, server_name, state, dict(
+                dl=download_mbps, ul=upload_mbps, lat=latency_ms, dl_single=dl_single_mbps,
+                jitter_ms=jitter_ms, packet_loss_pct=packet_loss_pct,
+            ) if success else None)
 
     if success and method == 'sidecar':
         from .database import set_setting
@@ -2799,7 +2902,7 @@ def _apply_port_forwards_for_current_provider(container: str, reason: str) -> di
 
 
 def _update_consecutive_failures(
-    server_name: str, success: bool, threshold: int
+    server_name: str, success: bool, threshold: int, *, cycle_id=None, result=None
 ) -> int | None:
     """
     Update the consecutive-failure counter for *server_name*.
@@ -2807,6 +2910,7 @@ def _update_consecutive_failures(
     """
     from .database import get_db
     with get_db() as db:
+        checkpoint.record(db, cycle_id, server_name, 'queue_ok' if success else 'queue_failed', result)
         if success:
             db.execute(
                 'UPDATE servers SET consecutive_failures=0 WHERE name=?', (server_name,)
@@ -3785,14 +3889,30 @@ def _check_continuous_observation(app):
         trigger_observation_now(app)
 
 
-def start_scheduler(app):
+def _resume_benchmark(app, resume):
+    # The startup thread reserves the lock before scheduling any other work.
+    global _current_test_trigger
+    try:
+        with app.app_context():
+            _do_benchmark(app, resume=resume)
+    except Exception:
+        logger.exception('Could not resume benchmark #%d', resume.cycle_id)
+        if not _shutting_down.is_set():
+            from .database import get_db
+            with get_db() as db:
+                checkpoint.clear(db, resume.cycle_id)
+            _clear_benchmark_running()
+        _current_test_trigger = None
+    finally:
+        _lock.release()
+
+
+def start_scheduler(app, resume=None):
     global _scheduler
     from .database import get_setting, get_db
 
     with app.app_context():
-        # No benchmark can be running right after boot — clear any flags left
-        # over from a crash or restart mid-cycle, otherwise the UI banner
-        # stays stuck (running and/or "stop requested" shown forever).
+        # Recovery has already consumed any persisted stop request.
         from .database import set_setting as _set
         _set('benchmark_running', '0')
         _set('benchmark_stop_requested', '0')
@@ -3888,6 +4008,18 @@ def start_scheduler(app):
         misfire_grace_time=20,
         max_instances=1,
     )
+    if resume:
+        _lock.acquire()
+        try:
+            _stop_event.clear()
+            _set('benchmark_running', '1')
+            _set('benchmark_mode', 'benchmark')
+            threading.Thread(target=_resume_benchmark, args=(app, resume),
+                             daemon=True, name='benchmark-resume').start()
+        except BaseException:
+            _lock.release()
+            _clear_benchmark_running()
+            raise
     _scheduler.start()
 
     # Docker event listener — watches Gluetun container for unexpected restarts
@@ -3913,7 +4045,7 @@ def start_scheduler(app):
                 _active_pools,
             )
             with app.app_context():
-                if get_setting('continuous_observation', '0') == '1':
+                if not resume and get_setting('continuous_observation', '0') == '1':
                     logger.info(
                         'Continuous observation enabled at startup — watchdog will resume it even while benchmark cycle is paused'
                     )
@@ -3923,7 +4055,7 @@ def start_scheduler(app):
     else:
         logger.info('Scheduler started — benchmark trigger: %s', _configured_benchmark_trigger())
         with app.app_context():
-            if get_setting('continuous_observation', '0') == '1':
+            if not resume and get_setting('continuous_observation', '0') == '1':
                 logger.info('Continuous observation enabled at startup — starting immediately')
                 trigger_observation_now(app)
 

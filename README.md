@@ -28,6 +28,12 @@ Gardez le proxy Docker sur un réseau privé réservé à Companion. L’exemple
 | Comprendre le DL et l’UP | Trafic, du temps réel aux volumes mensuels |
 | Suivre le service à distance | API, Prometheus, Grafana et notifications |
 
+## Reprise des benchmarks après une mise à jour
+
+Si Companion redémarre après la sélection des serveurs, il reprend automatiquement le benchmark complet dans l’ordre prévu. Avec 22 mesures enregistrées sur 50, la prochaine mesure porte sur le serveur 23. Le classement final tient compte des résultats déjà obtenus.
+
+Conservez le volume `/data` lors de la mise à jour. Si une mesure a été interrompue avant son enregistrement, Companion la recommence. Il ignore les serveurs devenus inéligibles et ne relance ni les benchmarks arrêtés volontairement, ni les anciens cycles sans sauvegarde de progression. Le benchmark rapide et l’observation continue gardent leur fonctionnement habituel.
+
 ## Comment vérifier la qualité du tunnel ?
 
 Dans **Paramètres → Trafic VPN**, activez la mesure de latence et choisissez une cible publique qui répond au ping (`1.1.1.1` par défaut). **Trafic** affiche la latence, la gigue et les pertes de paquets en direct et sur 1 h, 24 h, 7 jours ou 30 jours. Chaque série de 30 pings libère sa connexion à Docker dès sa fin, même si vous désactivez la mesure en cours de route. [Fonctionnement et permissions](docs/Trafic-VPN.md#latence-du-tunnel).

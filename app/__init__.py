@@ -124,13 +124,15 @@ def create_app():
     import json as _json
 
     from .manual_switch import recover_interrupted
-    recover_interrupted()
+    from .benchmark_resume import load
+    resume = load(app.config['GLUETUN_CONTAINER'], manual=recover_interrupted())
 
     _was_running = get_setting('benchmark_running', '0') == '1'
     set_setting('benchmark_running', '0')
     set_setting('benchmark_current_server', '')
     set_setting('benchmark_next_server', '')
-    set_setting('benchmark_settle_until', '')
+    if not resume:
+        set_setting('benchmark_settle_until', '')
     set_setting('benchmark_log_lines', '[]')
     set_setting('benchmark_started_at', '')
     set_setting('benchmark_mode', '')
@@ -182,6 +184,8 @@ def create_app():
         _cleanup_hooks_registered = True
 
         def _cleanup_before_exit(*_args):
+            from .scheduler import _shutting_down
+            _shutting_down.set()
             try:
                 from .gluetun import cleanup_test_containers
                 cleanup_test_containers()
@@ -498,7 +502,7 @@ def create_app():
     app.register_blueprint(api_bp)
 
     from .scheduler import start_scheduler
-    start_scheduler(app)
+    start_scheduler(app, resume=resume)
 
     register_http_cache(app)
 

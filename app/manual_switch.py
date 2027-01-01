@@ -39,6 +39,8 @@ def recover_interrupted():
     # Never silently replay a production switch after a process restart.
     if status().get('state') in _ACTIVE:
         update_status('interrupted')
+        return True
+    return False
 
 
 def submit_switch(app, server_id, server_name, execute):

@@ -28,6 +28,12 @@ Keep the Docker socket proxy on a private network reserved for Companion. The ex
 | Understand downloads and uploads | Traffic, from live rates to monthly volumes |
 | Monitor remotely | API, Prometheus, Grafana and notifications |
 
+## Resuming benchmarks after an update
+
+If Companion restarts after selecting servers, it automatically resumes the full benchmark in the original order. With 22 of 50 measurements saved, it measures server 23 next. Earlier results still count toward the final ranking.
+
+Keep the `/data` volume across updates. If a measurement was interrupted before being saved, Companion retries it. It skips servers that are no longer eligible. It never restarts a deliberately stopped benchmark or an older cycle without saved progress. Quick benchmarks and continuous observation work as before.
+
 ## How can I check tunnel quality?
 
 In **Settings → VPN traffic**, enable latency monitoring and select a public target that replies to ping (default `1.1.1.1`). **Traffic** shows latency, jitter and packet loss live and over 1 hour, 24 hours, 7 days or 30 days. Each batch of 30 pings releases its Docker connection as soon as it ends, even if you stop monitoring mid-batch. [How it works and required permissions](docs/VPN-traffic.md#tunnel-latency).
