@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% import '_vpn_traffic.html' as vtraffic with context %}
+{% import '_tunnel_latency.html' as vlatency with context %}
 {% block title %}{{ t.nav_traffic }} - Gluetun Companion{% endblock %}
 
 {% block content %}
@@ -56,6 +57,8 @@
 <div class="mb-3">
   {{ vtraffic.live_card(traffic_live, show_history_link=False) }}
 </div>
+
+{{ vlatency.latency_card() }}
 
 <div id="trf-history" class="card p-3">
   <div class="btn-group trf-range mb-3 w-100 w-md-auto" role="group" aria-label="{{ t.trf_summary_volume }}">
@@ -136,4 +139,5 @@
 {% endblock %}
 {% block scripts %}
 {{ vtraffic.traffic_config(traffic_live, traffic_units, traffic_range) }}
+{{ vlatency.latency_config() }}
 {% endblock %}

@@ -61,7 +61,9 @@ STABILITY_ENDPOINTS: list[tuple[str, str]] = [
 ]
 
 # Cloudflare: request enough bytes to survive warmup + measurement at high speeds
-_CF_SIZE = 400 * 1024 * 1024   # 400 MB virtual stream
+# Cloudflare answers 403 to large requests, with a lower limit for data-centre
+# addresses such as VPN exits. Tried in order.
+_CF_SIZES = (25_000_000, 10_000_000)
 
 # Pre-generated random chunk for upload (64 KB)
 _UPLOAD_CHUNK = os.urandom(65_536)
@@ -157,32 +159,55 @@ def _stream_speed(
     conn_start = time.perf_counter()
     # If no warmup, measurement starts immediately
     meas_start: float | None = conn_start if warmup <= 0 else None
+    last_data = conn_start
+    sized = '{size}' in url
+    sizes = iter(_CF_SIZES)
+    size = next(sizes)
 
-    try:
-        resp = requests.get(
-            url,
-            proxies=px,
-            stream=True,
-            timeout=duration + max(warmup, 0) + 15,
-            headers={'User-Agent': 'gluetun-companion/1.0'},
-        )
-        resp.raise_for_status()
-        for chunk in resp.iter_content(chunk_size=131_072):
-            now = time.perf_counter()
-            if meas_start is None:
-                # Still in warmup phase
-                if (now - conn_start) >= warmup:
-                    meas_start = now
-                continue   # don't count warmup bytes
-            received += len(chunk)
-            if received >= cap_bytes or (now - meas_start) >= duration:
+    # Reuse the connection between Cloudflare chunks. Other providers still
+    # serve one fixed file and may use a single-use signed URL.
+    with requests.Session() as session:
+        while True:
+            got_data = False
+            try:
+                with session.get(
+                    url.format(size=size) if sized else url,
+                    proxies=px,
+                    stream=True,
+                    timeout=duration + max(warmup, 0) + 15,
+                    headers={'User-Agent': 'gluetun-companion/1.0'},
+                ) as resp:
+                    if sized and resp.status_code == 403:
+                        smaller = next(sizes, None)
+                        if smaller is not None:
+                            size = smaller
+                            continue
+                    resp.raise_for_status()
+                    for chunk in resp.iter_content(chunk_size=131_072):
+                        if not chunk:
+                            continue
+                        last_data = time.perf_counter()
+                        got_data = True
+                        if meas_start is None:
+                            if last_data - conn_start >= warmup:
+                                meas_start = last_data
+                            continue
+                        received += len(chunk)
+                        if received >= cap_bytes or last_data - meas_start >= duration:
+                            break
+            except requests.exceptions.RequestException:
+                # A subsequent refusal must not inflate the elapsed time.
+                if not received:
+                    raise
                 break
-    except requests.exceptions.ChunkedEncodingError:
-        pass   # server closed early — still count what we got
+            if not sized or not got_data or received >= cap_bytes:
+                break
+            if meas_start is not None and last_data - meas_start >= duration:
+                break
 
     if meas_start is None:
         raise RuntimeError('Warmup phase not completed (server too slow?)')
-    elapsed = time.perf_counter() - meas_start
+    elapsed = last_data - meas_start
     if received < min_bytes or elapsed < 0.5:
         raise RuntimeError(
             f'Insufficient data: {received / 1024:.0f} KB in {elapsed:.1f}s'
@@ -218,19 +243,18 @@ def _stream_upload(
             yield _UPLOAD_CHUNK
             sent[0] += len(_UPLOAD_CHUNK)
 
-    try:
-        requests.post(
-            url,
-            data=_gen(),
-            proxies=px,
-            timeout=duration + 15,
-            headers={
-                'Content-Type': 'application/octet-stream',
-                'User-Agent': 'gluetun-companion/1.0',
-            },
-        )
-    except requests.exceptions.ChunkedEncodingError:
-        pass
+    # Do not publish a throughput for a rejected or interrupted upload.
+    with requests.post(
+        url,
+        data=_gen(),
+        proxies=px,
+        timeout=duration + 15,
+        headers={
+            'Content-Type': 'application/octet-stream',
+            'User-Agent': 'gluetun-companion/1.0',
+        },
+    ) as response:
+        response.raise_for_status()
 
     if t0[0] is None:
         raise RuntimeError('Upload stream never started')
@@ -369,8 +393,6 @@ def test_download(
         try:
             if url_tpl == 'fastcom://':
                 url = _resolve_fastcom_url(px)
-            elif '{size}' in url_tpl:
-                url = url_tpl.format(size=_CF_SIZE)
             else:
                 url = url_tpl
             if streams > 1:

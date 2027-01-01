@@ -2835,6 +2835,11 @@ def settings():
             except ValueError:
                 flash_t('paths_invalid', 'danger')
                 return redirect(url_for('main.settings', _anchor='traffic'))
+            from .tunnel_latency import get_monitor as get_latency_monitor, valid_target
+            latency_target = request.form.get('latency_target', get_setting('latency_target', '1.1.1.1')).strip()
+            if not valid_target(latency_target):
+                flash_t('lat_target_invalid', 'danger')
+                return redirect(url_for('main.settings', _anchor='traffic'))
             from .traffic_relay import listeners, allowed_networks
             relay = bool(request.form.get('traffic_monitor_enabled') and request.form.get('traffic_relay_enabled'))
             ports = request.form.get('traffic_relay_ports', get_setting('traffic_relay_ports', '')).strip()
@@ -2845,6 +2850,8 @@ def settings():
                 except ValueError:
                     flash_t('relay_invalid', 'danger')
                     return redirect(url_for('main.settings', _anchor='traffic'))
+            set_setting('latency_target', latency_target)
+            set_setting('latency_monitor_enabled', '1' if request.form.get('latency_monitor_enabled') else '0')
             set_setting('traffic_relay_ports', ports[:2048])
             set_setting('traffic_relay_enabled', '1' if relay else '0')
             set_setting('traffic_proxy_clients', clients)
@@ -2866,6 +2873,7 @@ def settings():
             _vol_unit = request.form.get('traffic_volume_unit', 'si')
             set_setting('traffic_volume_unit', _vol_unit if _vol_unit in ('si', 'iec') else 'si')
             get_monitor(current_app.config['GLUETUN_CONTAINER']).wake()
+            get_latency_monitor(current_app.config['GLUETUN_CONTAINER']).wake()
             flash_t('flash_traffic_saved', 'success')
 
         elif action == 'vpn_traffic_reset':
@@ -2932,6 +2940,8 @@ def settings():
         'traffic_relay_ports': get_setting('traffic_relay_ports', ''),
         'traffic_proxy_clients':         get_setting('traffic_proxy_clients', ''),
         'traffic_paths_enabled':         get_setting('traffic_paths_enabled', '0'),
+        'latency_monitor_enabled':       get_setting('latency_monitor_enabled', '0'),
+        'latency_target':                get_setting('latency_target', '1.1.1.1'),
         'traffic_apps_enabled':          get_setting('traffic_apps_enabled', '0'),
         'traffic_monitor_enabled':       get_setting('traffic_monitor_enabled', '1'),
         'traffic_monitor_interval':      get_setting('traffic_monitor_interval', '5'),
@@ -3368,6 +3378,28 @@ def api_vpn_traffic_history():
     return response
 
 
+@bp.route('/api/vpn-latency/live')
+@login_required
+def api_vpn_latency_live():
+    from .tunnel_latency import get_monitor
+    response = jsonify(get_monitor(current_app.config['GLUETUN_CONTAINER']).live(
+        since=request.args.get('since', type=float)))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@bp.route('/api/vpn-latency/history')
+@login_required
+def api_vpn_latency_history():
+    from .tunnel_latency import RANGES, get_monitor
+    range_key = request.args.get('range', '1h')
+    if range_key not in RANGES:
+        return jsonify({'error': 'invalid range', 'ranges': list(RANGES)}), 400
+    response = jsonify(get_monitor(current_app.config['GLUETUN_CONTAINER']).history(range_key))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @bp.route('/healthz')
 def healthz():
     try:
@@ -3738,6 +3770,25 @@ def metrics():
             _metric('gluetun_companion_vpn_traffic_since_timestamp_seconds',
                     'Unix timestamp from which tunnel traffic has been counted',
                     'gauge', [({}, int(tr['since']))])
+
+    # ── Live tunnel latency (statistics over the last minute) ──────────────
+    try:
+        from .tunnel_latency import get_monitor as get_latency_monitor
+        lat = get_latency_monitor(current_app.config['GLUETUN_CONTAINER']).live(since=float('inf'))
+    except Exception as exc:
+        logger.debug('metrics: tunnel latency snapshot failed: %s', exc)
+        lat = None
+    if lat is not None:
+        _target = {'target': lat['target']}
+        _metric('gluetun_companion_vpn_latency_milliseconds',
+                'Mean round-trip time through the VPN tunnel over the last minute (absent without replies)',
+                'gauge', [(_target, lat['avg'])])
+        _metric('gluetun_companion_vpn_jitter_milliseconds',
+                'Mean difference between consecutive round-trip times over the last minute',
+                'gauge', [(_target, lat['jitter'])])
+        _metric('gluetun_companion_vpn_packet_loss_percent',
+                'Probes without a reply through the VPN tunnel over the last minute (absent when not measurable)',
+                'gauge', [(_target, lat['loss'])])
 
     return Response(
         '\n'.join(lines) + '\n',

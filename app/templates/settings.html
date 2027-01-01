@@ -3116,6 +3116,7 @@ gotify://hostname/token">{{ cfg.apprise_urls }}</textarea>
         <table class="table table-sm table-borderless small mb-0" style="font-size:.8rem">
           <tbody>
             <tr><td class="text-nowrap"><span class="badge bg-success">GET</span></td><td class="font-monospace">/api/v1/status</td><td class="text-muted">{{ t.set_api_ep_status }}</td></tr>
+            <tr><td class="text-nowrap"><span class="badge bg-success">GET</span></td><td class="font-monospace">/api/v1/latency</td><td class="text-muted">{{ t.lat_title }} <code class="text-muted">?range=1h|24h|7d|30d</code></td></tr>
             <tr><td class="text-nowrap"><span class="badge bg-success">GET</span></td><td class="font-monospace">/api/v1/servers</td><td class="text-muted">{{ t.set_api_ep_servers }}</td></tr>
             <tr><td class="text-nowrap"><span class="badge bg-success">GET</span></td><td class="font-monospace">/api/v1/history</td><td class="text-muted">{{ t.set_api_ep_history }} <code class="text-muted">?limit=50&amp;server=…</code></td></tr>
             <tr><td class="text-nowrap"><span class="badge bg-success">GET</span></td><td class="font-monospace">/api/v1/switches</td><td class="text-muted">{{ t.set_api_ep_switches }} <code class="text-muted">?limit=20</code></td></tr>
@@ -3383,6 +3384,18 @@ if (document.readyState === 'loading') {
       <textarea class="form-control font-monospace" id="traffic_relay_ports" name="traffic_relay_ports"
                 rows="3" maxlength="2048" spellcheck="false"
                 placeholder="Browser=18941&#10;Music=18942">{{ cfg.traffic_relay_ports }}</textarea>
+    </fieldset>
+    <fieldset id="tunnel-latency" class="border rounded p-3 mb-3">
+      <legend class="float-none w-auto px-2 fs-6 text-info"><i class="bi bi-stopwatch me-1"></i>{{ t.lat_title }}</legend>
+      <div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" role="switch" id="latency_monitor_enabled"
+               name="latency_monitor_enabled" value="1" {{ 'checked' if cfg.latency_monitor_enabled == '1' }}>
+        <label class="form-check-label fw-semibold" for="latency_monitor_enabled">{{ t.lat_enable }}</label>
+      </div>
+      <div class="form-text mb-3">{{ t.lat_help }}</div>
+      <label class="form-label small" for="latency_target">{{ t.lat_target }}</label>
+      <input type="text" class="form-control font-monospace" id="latency_target" name="latency_target"
+             value="{{ cfg.latency_target }}" maxlength="253" spellcheck="false" autocapitalize="off" style="max-width:320px">
     </fieldset>
     <div class="form-text text-muted mb-3"><i class="bi bi-shield-exclamation me-1"></i>{{ t.set_traffic_socket_proxy_hint }}</div>
 
