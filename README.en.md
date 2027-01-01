@@ -30,7 +30,7 @@ Keep the Docker socket proxy on a private network reserved for Companion. The ex
 
 ## How can I check tunnel quality?
 
-In **Settings → VPN traffic**, enable latency monitoring and select a public target that replies to ping (default `1.1.1.1`). **Traffic** shows latency, jitter and packet loss live and over 1 hour, 24 hours, 7 days or 30 days. [How it works and required permissions](docs/VPN-traffic.md#tunnel-latency).
+In **Settings → VPN traffic**, enable latency monitoring and select a public target that replies to ping (default `1.1.1.1`). **Traffic** shows latency, jitter and packet loss live and over 1 hour, 24 hours, 7 days or 30 days. Each batch of 30 pings releases its Docker connection as soon as it ends, even if you stop monitoring mid-batch. [How it works and required permissions](docs/VPN-traffic.md#tunnel-latency).
 
 Run **Quick benchmark** on the dashboard to measure download and upload speeds without switching servers, including with `VPN_SERVICE_PROVIDER=custom` and a `wg0.conf` file. A failed upload leaves the download result intact. Companion requests 25 MB at a time from Cloudflare and retries with 10 MB after an HTTP 403.
 

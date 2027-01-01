@@ -159,11 +159,17 @@ class DockerPinger:
                 if pending:
                     yield pending.decode('utf-8', errors='replace').strip()
             finally:
-                # The Docker SDK leaves streamed responses to the caller.
+                # docker-py 7.2 closes the socket but leaves the HTTP reader
+                # open until cyclic GC (https://github.com/docker/docker-py/issues/3345).
+                # Capture it before cancellation, including on early generator exit.
+                response = getattr(stream, '_response', None)
                 try:
                     stream.close()
                 except (AttributeError, OSError, ValueError):
                     pass  # Already closed by the peer.
+                finally:
+                    if response is not None:
+                        response.close()
         except Exception as exc:
             code = docker_exec._status_code(exc)
             if code in docker_exec.DENIED_CODES:
