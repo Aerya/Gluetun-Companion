@@ -283,6 +283,43 @@ class TrafficRoutesTest(unittest.TestCase):
         form.setdefault('_csrf_token', 'csrf-test')
         return self.client.post('/settings', data=form)
 
+    def test_latency_target_history_and_metrics(self):
+        from app import tunnel_latency as tl
+        monitor = tl.LatencyMonitor('gluetun-test', clock=self.clock)
+        with patch.object(tl, '_monitor', monitor):
+            live = '/api/vpn-latency/live'
+            api = '/api/v1/latency'
+            self.assertEqual(self.client.get(live).get_json()['status'], 'disabled')
+            self.assertEqual(self.client.get(api).status_code, 403)
+            self._post_settings(action='vpn_traffic', latency_monitor_enabled='1',
+                                latency_target='-f')
+            self.assertFalse(monitor.enabled())
+            self._post_settings(action='vpn_traffic', latency_monitor_enabled='1',
+                                latency_target='1.1.1.1')
+            self.assertTrue(monitor.enabled())
+            monitor._reason = ''
+            monitor._record(self.clock() - 2, 10)
+            monitor._record(self.clock() - 1, 16)
+            self.assertEqual(self.client.get(live).get_json()['jitter'], 6)
+            database.set_setting('api_token', 'tok')
+            self.assertEqual(self.client.get(api).status_code, 401)
+            headers = {'Authorization': 'Bearer tok'}
+            data = self.client.get(api + '?range=1h', headers=headers).get_json()
+            self.assertNotIn('samples', data)
+            self.assertEqual(data['history']['points'][0]['avg'], 13)
+            self.assertEqual(self.client.get(api + '?range=x', headers=headers).status_code, 400)
+            metrics = self.client.get('/metrics', headers=headers).get_data(as_text=True)
+            self.assertIn('gluetun_companion_vpn_jitter_milliseconds{target="1.1.1.1"} 6', metrics)
+            self._post_settings(action='vpn_traffic', latency_monitor_enabled='1',
+                                latency_target='example.com')
+            self.assertEqual(self.client.get(live).get_json()['samples'], [])
+            history = '/api/vpn-latency/history?range=7d'
+            self.assertEqual(self.client.get(history).get_json()['points'], [])
+            self.assertEqual(self.client.get(history + 'x').status_code, 400)
+            self._post_settings(action='vpn_traffic', latency_target='1.1.1.1')
+            self.assertFalse(monitor.enabled())
+            self.assertEqual(self.client.get(history).get_json()['points'][0]['avg'], 13)
+
     def test_reset_requires_explicit_confirmation(self):
         self.feed(ok(0, 0), ok(9_000, 900))
         self._post_settings(action='vpn_traffic_reset')
@@ -307,7 +344,7 @@ class TrafficRoutesTest(unittest.TestCase):
 class TrafficTranslationsTest(unittest.TestCase):
     def test_traffic_keys_exist_in_both_languages(self):
         keys = {k for lang in ('fr', 'en') for k in TRANSLATIONS[lang]
-                if re.match(r'(trf_|set_traffic_|flash_traffic_|nav_traffic|set_tab_traffic)', k)}
+                if re.match(r'(lat_|trf_|set_traffic_|flash_traffic_|nav_traffic|set_tab_traffic)', k)}
         self.assertGreater(len(keys), 40)
         for lang in ('fr', 'en'):
             missing = keys - TRANSLATIONS[lang].keys()

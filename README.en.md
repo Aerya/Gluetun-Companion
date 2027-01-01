@@ -28,6 +28,14 @@ Keep the Docker socket proxy on a private network reserved for Companion. The ex
 | Understand downloads and uploads | Traffic, from live rates to monthly volumes |
 | Monitor remotely | API, Prometheus, Grafana and notifications |
 
+## How can I check tunnel quality?
+
+In **Settings → VPN traffic**, enable latency monitoring and select a public target that replies to ping (default `1.1.1.1`). **Traffic** shows latency, jitter and packet loss live and over 1 hour, 24 hours, 7 days or 30 days. [How it works and required permissions](docs/VPN-traffic.md#tunnel-latency).
+
+Run **Quick benchmark** on the dashboard to measure download and upload speeds without switching servers, including with `VPN_SERVICE_PROVIDER=custom` and a `wg0.conf` file. A failed upload leaves the download result intact. Companion requests 25 MB at a time from Cloudflare and retries with 10 MB after an HTTP 403.
+
+Thanks to [CrispCrew](https://github.com/CrispCrew/Gluetun-Companion) for tunnel monitoring, custom profile support, upload measurement and smaller Cloudflare requests.
+
 ## Which app is using the VPN?
 
 Choose the level of detail in **Settings → VPN traffic**. Tunnel totals are available independently.

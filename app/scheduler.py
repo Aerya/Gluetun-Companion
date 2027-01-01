@@ -3899,6 +3899,11 @@ def start_scheduler(app):
         start_monitor(app.config['GLUETUN_CONTAINER'])
     except Exception as exc:
         logger.warning('VPN traffic monitor could not start: %s', exc)
+    try:
+        from .tunnel_latency import get_monitor as get_latency_monitor
+        get_latency_monitor(app.config['GLUETUN_CONTAINER']).start()
+    except Exception as exc:
+        logger.warning('Tunnel latency monitor could not start: %s', exc)
 
     if not enabled:
         _scheduler.pause_job('benchmark')
@@ -3973,10 +3978,10 @@ def run_quick_check_now(app):
             warmup      = 2.0 if get_setting('speedtest_warmup', '1') == '1' else 0.0
             dl_streams  = int(get_setting('speedtest_streams', '4'))
 
-            server_name = get_active_server(container)
-            if not server_name:
-                logger.warning('Quick benchmark now: cannot read current server from Gluetun')
-                return
+            # A custom provider (wg0.conf) names no server.  This test never
+            # switches, so file its results under the Gluetun container; each
+            # result also stores the public IP.
+            server_name = get_active_server(container) or container
             set_setting('benchmark_current_server', server_name)
 
             # Fetch previous proxy_qc baseline for comparison in notification
@@ -3995,10 +4000,22 @@ def run_quick_check_now(app):
                 dl_duration, dl_samples, warmup, dl_streams,
             )
             if dl is not None:
+                # Upload is a bonus: a failure must not lose the download result.
+                ul = None
+                if not _stop_event.is_set():
+                    from .speedtest import test_upload
+                    try:
+                        ul, _ = test_upload(
+                            proxy_host, proxy_port, duration=dl_duration, streams=dl_streams,
+                            proxy_user=proxy_user, proxy_password=proxy_pass,
+                        )
+                    except Exception as exc:
+                        logger.warning('Quick benchmark: upload test failed: %s', exc)
                 _qnow_ipv4, _qnow_ipv6 = get_public_ips(proxy_host, proxy_port, proxy_user, proxy_pass)
-                _record_test(server_name, success=True, download_mbps=dl, method='proxy_qc',
+                _record_test(server_name, success=True, download_mbps=dl, upload_mbps=ul, method='proxy_qc',
                              public_ip=_qnow_ipv4, public_ipv6=_qnow_ipv6)
-                logger.info('Quick benchmark: %s → %.1f Mbps (saved as proxy_qc)', server_name, dl)
+                logger.info('Quick benchmark: %s → ↓ %.1f / ↑ %s Mbps (saved as proxy_qc)',
+                            server_name, dl, '-' if ul is None else f'{ul:.1f}')
 
                 # ── Notification ─────────────────────────────────────────────
                 if get_setting('notif_quick_check', '1') == '1':

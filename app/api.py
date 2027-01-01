@@ -137,6 +137,29 @@ def traffic():
 
 
 # ---------------------------------------------------------------------------
+# GET /api/v1/latency
+# ---------------------------------------------------------------------------
+
+@api_bp.route('/latency')
+@_api_auth
+def latency():
+    """Tunnel latency, jitter (ms) and loss (%) over the last minute.
+
+    ``?range=1h|24h|7d|30d`` adds the matching history series.
+    """
+    from .tunnel_latency import RANGES, get_monitor
+    monitor = get_monitor(current_app.config['GLUETUN_CONTAINER'])
+    live = monitor.live(since=float('inf'))
+    live.pop('samples', None)
+    range_key = request.args.get('range')
+    if range_key:
+        if range_key not in RANGES:
+            return jsonify({'error': 'invalid range'}), 400
+        live['history'] = monitor.history(range_key, live['target'])
+    return jsonify(live)
+
+
+# ---------------------------------------------------------------------------
 # GET /api/v1/servers
 # ---------------------------------------------------------------------------
 

@@ -131,3 +131,13 @@ The dedicated proxy therefore adds no permission for *other* clients of the main
 **Settings** (**Settings → VPN traffic**): enable/disable, collection interval (3 to 60 s, 5 s by default), hourly (90 d by default) and daily (730 d by default; 0 = unlimited) retention, units, and a confirmed statistics reset that does not affect the VPN. Monthly totals are always kept.
 
 **Prometheus.** `/metrics` exposes `gluetun_companion_vpn_traffic_received_bytes_total` and `gluetun_companion_vpn_traffic_sent_bytes_total` (counters), the current rates `..._receive_bytes_per_second` and `..._transmit_bytes_per_second`, `gluetun_companion_vpn_tunnel_up`, `gluetun_companion_vpn_tunnel_healthy` and `gluetun_companion_vpn_traffic_monitoring_available{status}`. The bundled Grafana dashboard includes a "Real VPN traffic" section. The REST API offers `GET /api/v1/traffic` (plus `?range=24h`, `7d`, `30d`, `months`…).
+
+## Tunnel latency
+
+Monitoring is off by default. In **Settings → VPN traffic**, enable it and choose a public target (default `1.1.1.1`). Companion runs `ping` inside Gluetun using the same Docker `EXEC` permission as traffic counters. It needs no extra container or port. Probes continue once per second even when the page is closed.
+
+Latency is the round-trip time to the target. Over the last minute, jitter is the mean absolute difference between consecutive replies. Packet loss is the percentage of probes without a reply within two seconds. A target that filters ping can show 100% loss even with a working VPN. Periods when Gluetun is stopped or Docker is unreachable are left blank.
+
+**Traffic** shows the last five minutes live or a history of 1 hour, 24 hours, 7 days or 30 days. Samples are aggregated by minute and target and purged after 31 days. Changing targets displays the selected target’s own history.
+
+The token-protected REST endpoint `GET /api/v1/latency` accepts `?range=1h|24h|7d|30d`. Prometheus exposes `gluetun_companion_vpn_latency_milliseconds`, `gluetun_companion_vpn_jitter_milliseconds` and `gluetun_companion_vpn_packet_loss_percent` on `/metrics` with a `target` label.

@@ -131,3 +131,13 @@ Le proxy dédié n’ajoute donc aucune autorisation pour les *autres* clients d
 **Réglages** (**Paramètres → Trafic VPN**) : activation, fréquence de collecte (3 à 60 s, 5 s par défaut), conservation du détail horaire (90 j par défaut) et journalier (730 j par défaut ; 0 = illimité), unités, et réinitialisation confirmée des statistiques, sans effet sur le VPN. Les totaux mensuels sont toujours conservés.
 
 **Prometheus.** `/metrics` expose `gluetun_companion_vpn_traffic_received_bytes_total` et `gluetun_companion_vpn_traffic_sent_bytes_total` (compteurs), les débits courants `..._receive_bytes_per_second` et `..._transmit_bytes_per_second`, `gluetun_companion_vpn_tunnel_up`, `gluetun_companion_vpn_tunnel_healthy` et `gluetun_companion_vpn_traffic_monitoring_available{status}`. Le dashboard Grafana fourni comprend une section "Trafic VPN réel". L’API REST propose `GET /api/v1/traffic` (et `?range=24h`, `7d`, `30d`, `months`…).
+
+## Latence du tunnel
+
+La mesure est désactivée par défaut. Dans **Paramètres → Trafic VPN**, activez-la et choisissez une cible publique (`1.1.1.1` par défaut). Companion exécute `ping` dans Gluetun grâce à la même permission Docker `EXEC` que les compteurs. Aucun port ni conteneur supplémentaire. Les sondes continuent même quand la page est fermée, à raison d’une par seconde.
+
+La latence correspond à l’aller-retour jusqu’à la cible. Sur la dernière minute, la gigue mesure la variation absolue moyenne entre deux réponses successives. Les pertes indiquent la part des sondes restées sans réponse pendant deux secondes. Une cible qui filtre les pings peut donc signaler 100 % de pertes même si le VPN fonctionne. Quand Docker est inaccessible ou Gluetun arrêté, la période reste vide.
+
+Sur **Trafic**, consultez les cinq dernières minutes en direct ou un historique de 1 h, 24 h, 7 jours ou 30 jours. Les données sont agrégées par minute et par cible, puis purgées après 31 jours. Changer de cible affiche son propre historique.
+
+L’API REST protégée par jeton expose `GET /api/v1/latency` et accepte `?range=1h|24h|7d|30d`. Prometheus expose `gluetun_companion_vpn_latency_milliseconds`, `gluetun_companion_vpn_jitter_milliseconds` et `gluetun_companion_vpn_packet_loss_percent` sur `/metrics`, avec la cible dans le label `target`.

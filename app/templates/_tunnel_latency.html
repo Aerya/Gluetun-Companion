@@ -1,0 +1,74 @@
+{# Live latency, jitter and loss of the VPN tunnel (/traffic page).
+   Values are rendered by assets/tunnel-latency.js from /api/vpn-latency/*.  #}
+
+{% macro latency_card() %}
+<style>
+  #lat-card { --lat-rtt: #338ced; --lat-jitter: #e76624; --lat-loss: #eb6263; }
+  [data-bs-theme="light"] #lat-card { --lat-rtt: #257de0; --lat-jitter: #f47230; --lat-loss: #ec4647; }
+  .lat-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; }
+  .lat-key { display: inline-block; width: .8rem; height: .2rem; border-radius: 1px; vertical-align: middle; margin-right: .3rem; }
+  #lat-card [data-lat="target"] { overflow-wrap: anywhere; min-width: 0; }
+  #lat-card.lat-off :is(.lat-tiles, .lat-chart, .lat-foot, [data-lat="empty"], .trf-segment) { display: none; }
+  #lat-card.lat-off [data-lat="reason"] { margin-bottom: 0 !important; }
+  .lat-chart { position: relative; height: 220px; }
+  #lat-card.lat-dim .trf-rate-value { opacity: .45; }
+  @media (max-width: 767.98px) { .lat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+<div id="lat-card" class="card trf-card p-3 mb-3 lat-dim">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <span class="text-muted" style="font-size:.78rem;text-transform:uppercase;letter-spacing:.04em">
+        <i class="bi bi-stopwatch"></i> {{ t.lat_title }}
+      </span>
+      <span data-lat="status" class="badge bg-info text-dark" role="status">{{ t.lat_status_starting }}</span>
+      <span data-lat="target" class="text-muted font-monospace" style="font-size:.76rem"></span>
+    </div>
+    <div class="btn-group btn-group-sm trf-segment" role="group" aria-label="{{ t.lat_title }}">
+      {% for key in ['live', '1h', '24h', '7d', '30d'] %}
+      <button type="button" class="btn btn-outline-secondary {{ 'active' if key == 'live' }}" data-lat-range="{{ key }}">{{ t['trf_range_' ~ key] }}</button>
+      {% endfor %}
+    </div>
+  </div>
+  <div data-lat="reason" class="alert alert-secondary py-1 px-2 mb-2 d-none" style="font-size:.78rem"></div>
+  <div class="lat-tiles mb-3">
+    <div class="trf-rate">
+      <div class="trf-rate-label"><span class="lat-key" style="background:var(--lat-rtt)"></span>{{ t.lat_now }}</div>
+      <div><span class="trf-rate-value" data-lat="rtt">-</span><span class="trf-rate-unit">ms</span></div>
+    </div>
+    <div class="trf-rate">
+      <div class="trf-rate-label"><span class="lat-key" style="background:var(--lat-jitter)"></span>{{ t.lat_jitter }}</div>
+      <div><span class="trf-rate-value" data-lat="jitter">-</span><span class="trf-rate-unit">ms</span></div>
+    </div>
+    <div class="trf-rate">
+      <div class="trf-rate-label"><span class="lat-key" style="background:var(--lat-loss)"></span>{{ t.lat_loss }}</div>
+      <div><span class="trf-rate-value" data-lat="loss">-</span><span class="trf-rate-unit">%</span></div>
+    </div>
+    <div class="trf-rate">
+      <div class="trf-rate-label">{{ t.lat_range }}</div>
+      <div><span class="trf-rate-value" data-lat="minmax">-</span><span class="trf-rate-unit">ms</span></div>
+    </div>
+  </div>
+  <div class="lat-chart"><canvas data-lat="chart" role="img" aria-label="{{ t.lat_title }}"></canvas></div>
+  <div data-lat="empty" class="text-muted text-center py-4 d-none" style="font-size:.82rem">{{ t.lat_no_data }}</div>
+  <div class="text-muted mt-1 lat-foot" style="font-size:.72rem">{{ t.lat_window }} <span data-lat="note"></span></div>
+</div>
+{% endmacro %}
+
+{% macro latency_config() %}
+<script type="application/json" id="lat-config">{{ {
+  'lang': lang,
+  'liveUrl': url_for('main.api_vpn_latency_live'),
+  'historyUrl': url_for('main.api_vpn_latency_history'),
+  't': {
+    'latency': t.lat_now, 'jitter': t.lat_jitter, 'loss': t.lat_loss, 'lost': t.lat_lost,
+    'live_note': t.lat_live_note, 'history_note': t.lat_history_note, 'disabled_hint': t.lat_disabled_hint,
+    'status_ok': t.lat_status_ok, 'status_no_reply': t.lat_status_no_reply,
+    'status_starting': t.lat_status_starting, 'status_disabled': t.lat_status_disabled,
+    'status_unavailable': t.lat_status_unavailable,
+    'reason_exec_forbidden': t.lat_reason_exec_forbidden, 'reason_container_down': t.lat_reason_container_down,
+    'reason_ping_missing': t.lat_reason_ping_missing, 'reason_docker_unreachable': t.lat_reason_docker_unreachable,
+    'reason_probe_failed': t.lat_reason_probe_failed, 'reason_offline': t.lat_reason_offline,
+  },
+} | tojson }}</script>
+<script src="{{ url_for('static', filename='tunnel-latency.js', v='1') }}" defer></script>
+{% endmacro %}

@@ -612,6 +612,9 @@ def init_db(db_path: str):
         # aggregates (see vpn_traffic.py for the retention policy).
         from .vpn_traffic import ensure_schema as _ensure_traffic_schema
         _ensure_traffic_schema(db)
+        # Live latency, jitter and loss of the same tunnel.
+        from .tunnel_latency import ensure_schema as _ensure_latency_schema
+        _ensure_latency_schema(db)
 
 
 @contextmanager
